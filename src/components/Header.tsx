@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Menu, X } from 'lucide-react';
+import { LogOut, Menu, X } from 'lucide-react';
 
 interface HeaderProps {
   isSignedIn: boolean;
@@ -8,6 +8,7 @@ interface HeaderProps {
   onNavigate: (sectionId: string) => void;
   onAuthAction: () => void;
   onOpenAdmin: () => void;
+  onLogOff: () => void;
 }
 
 const NAV_LINKS = [
@@ -25,6 +26,7 @@ export function Header({
   onNavigate,
   onAuthAction,
   onOpenAdmin,
+  onLogOff,
 }: HeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -90,8 +92,8 @@ export function Header({
           ))}
         </nav>
 
-        {/* Zone 3: 1 primary CTA */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: Contextual CTA + Log Off when signed in */}
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={handlePrimaryClick}
@@ -99,6 +101,19 @@ export function Header({
           >
             {primaryLabel}
           </button>
+          {isSignedIn && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onLogOff();
+              }}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-[#0E1726]/25 text-[#0E1726] hover:bg-[#F1EDE5] transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-sm"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Log Off
+            </button>
+          )}
           <button
             type="button"
             aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
@@ -131,6 +146,19 @@ export function Header({
           >
             {primaryLabel}
           </button>
+          {isSignedIn && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onLogOff();
+              }}
+              className="w-full py-2.5 text-sm font-semibold border border-[#0E1726]/30 text-[#0E1726] rounded-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              Log Off
+            </button>
+          )}
         </div>
       )}
     </header>

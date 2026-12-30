@@ -71,7 +71,7 @@ export function BlockedAccountScreen({ standing, onSignOut }: BlockedAccountScre
           className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 bg-[#0E1726] text-white text-sm font-semibold rounded-lg cursor-pointer"
         >
           <LogOut className="w-4 h-4" />
-          Sign Out
+          Log Off
         </button>
       </div>
     </div>

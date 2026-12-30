@@ -36,6 +36,7 @@ import { TutorialModal } from './components/TutorialModal';
 import { AdminDashboard } from './components/AdminDashboard';
 import { BlockedAccountScreen } from './components/BlockedAccountScreen';
 import { MobileAppView } from './components/MobileAppView';
+import { RoyalCurtain, type CurtainMode } from './components/RoyalCurtain';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -58,6 +59,12 @@ export default function App() {
     if (typeof window === 'undefined') return '';
     return new URLSearchParams(window.location.search).get('verify') ?? '';
   });
+  const [curtainMode, setCurtainMode] = useState<CurtainMode>(() => {
+    if (typeof window === 'undefined') return null;
+    const hasVerify = Boolean(new URLSearchParams(window.location.search).get('verify'));
+    return hasVerify ? null : 'welcome';
+  });
+  const [farewellName, setFarewellName] = useState<string>('');
 
   const isAdmin = isVerifiedAdmin(currentUser);
   const showMobileApp =
@@ -219,41 +226,77 @@ export default function App() {
     }
   }, [currentUser]);
 
+  const handleLogOff = useCallback(() => {
+    setFarewellName(currentUser?.displayName || currentUser?.email || '');
+    setCurtainMode('logoff');
+    setShowAdminDashboard(false);
+    setAuthNotice('Logged off securely.');
+    void signOutAccount();
+  }, [currentUser]);
+
+  const handleWelcomeComplete = useCallback(() => {
+    setCurtainMode(null);
+  }, []);
+
+  const handleReEnterStage = useCallback(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    setCurtainMode('welcome');
+  }, []);
+
+  const handleSignInFromCurtain = useCallback(() => {
+    setCurtainMode(null);
+    void handleGoogleSignIn();
+  }, [handleGoogleSignIn]);
+
+  const curtainElement = (
+    <RoyalCurtain
+      mode={curtainMode}
+      farewellName={farewellName}
+      onWelcomeComplete={handleWelcomeComplete}
+      onReEnter={handleReEnterStage}
+      onSignInAgain={handleSignInFromCurtain}
+    />
+  );
+
   // Permanent Block Gate for unpaid learners past 24 hours
   if (currentUser && standing?.blocked && !isAdmin) {
     return (
-      <BlockedAccountScreen
-        standing={standing}
-        onSignOut={() => void signOutAccount()}
-      />
+      <>
+        <BlockedAccountScreen standing={standing} onSignOut={handleLogOff} />
+        {curtainElement}
+      </>
     );
   }
 
   // Dedicated Eye-Friendly Mobile App Companion Mode
   if (showMobileApp) {
     return (
-      <MobileAppView
-        currentUser={currentUser}
-        standing={standing}
-        istStatus={istStatus}
-        editions={editions}
-        notifications={notifications}
-        authBusy={authBusy}
-        authNotice={authNotice}
-        onGoogleSignIn={handleGoogleSignIn}
-        onMarkRead={handleMarkRead}
-        onMarkAllRead={handleMarkAllRead}
-        onSendTestNotification={() => void handleSendTestNotification()}
-        onSwitchToDesktop={() => setMobileOverride('desktop')}
-        onOpenAdminDashboard={() => {
-          setShowAdminDashboard(true);
-          setMobileOverride('desktop');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        onRefreshStanding={() => void refreshAccountLifecycle(currentUser)}
-        testBusy={testBusy}
-        isAdmin={isAdmin}
-      />
+      <>
+        <MobileAppView
+          currentUser={currentUser}
+          standing={standing}
+          istStatus={istStatus}
+          editions={editions}
+          notifications={notifications}
+          authBusy={authBusy}
+          authNotice={authNotice}
+          onGoogleSignIn={handleGoogleSignIn}
+          onMarkRead={handleMarkRead}
+          onMarkAllRead={handleMarkAllRead}
+          onSendTestNotification={() => void handleSendTestNotification()}
+          onSwitchToDesktop={() => setMobileOverride('desktop')}
+          onOpenAdminDashboard={() => {
+            setShowAdminDashboard(true);
+            setMobileOverride('desktop');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onRefreshStanding={() => void refreshAccountLifecycle(currentUser)}
+          onLogOff={handleLogOff}
+          testBusy={testBusy}
+          isAdmin={isAdmin}
+        />
+        {curtainElement}
+      </>
     );
   }
 
@@ -276,6 +319,7 @@ export default function App() {
           setShowAdminDashboard(true);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+        onLogOff={handleLogOff}
       />
 
       <main id="main-content" className="flex-1">
@@ -293,6 +337,7 @@ export default function App() {
             onOpenPublicSite={() => handleNavigate('top')}
             onOpenCredentialStudio={() => handleNavigate('credentials')}
             onEditionsChanged={setEditions}
+            onLogOff={handleLogOff}
           />
         ) : (
           <>
@@ -329,6 +374,7 @@ export default function App() {
               onMarkAllRead={handleMarkAllRead}
               onSendTestNotification={() => void handleSendTestNotification()}
               onRefreshStanding={() => void refreshAccountLifecycle(currentUser)}
+              onLogOff={handleLogOff}
             />
             <GuidelinesSection />
           </>
@@ -342,9 +388,14 @@ export default function App() {
           setMobileOverride('mobile');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+        onReplayCurtain={() => {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+          setCurtainMode('welcome');
+        }}
       />
 
       <TutorialModal open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
+      {curtainElement}
     </div>
   );
 }

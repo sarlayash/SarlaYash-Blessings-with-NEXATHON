@@ -15,7 +15,6 @@ import {
   isVerifiedAdmin,
   loadProfileFromFirebase,
   saveProfileToFirebase,
-  signOutAccount,
   submitRegistrationToFirebase,
   type AnnouncementRecord,
   type ProfileData,
@@ -44,6 +43,7 @@ interface RegistrationPortalProps {
   onMarkAllRead: () => void;
   onSendTestNotification: () => void;
   onRefreshStanding: () => void;
+  onLogOff: () => void;
 }
 
 type PortalTab = 'register' | 'submissions' | 'notifications' | 'profile';
@@ -81,6 +81,7 @@ export function RegistrationPortal({
   onMarkAllRead,
   onSendTestNotification,
   onRefreshStanding,
+  onLogOff,
 }: RegistrationPortalProps) {
   const [activeTab, setActiveTab] = useState<PortalTab>('register');
   const [localNotice, setLocalNotice] = useState<string>('');
@@ -156,10 +157,9 @@ export function RegistrationPortal({
     void fetchUserRegistrations(currentUser.uid).then(setMyRegistrations);
   }, [currentUser]);
 
-  const handleSignOut = async () => {
+  const handleSignOut = () => {
     setLocalNotice('');
-    await signOutAccount();
-    setLocalNotice('Signed out cleanly.');
+    onLogOff();
   };
 
   const handleCopyUpi = async () => {
@@ -354,7 +354,7 @@ export function RegistrationPortal({
                   className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border border-[#0E1726]/25 text-[#0E1726] hover:bg-[#F1EDE5] rounded-sm cursor-pointer whitespace-nowrap"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  Sign out
+                  Log Off
                 </button>
               </>
             ) : (

@@ -3,9 +3,10 @@ import { CHAMPIONSHIP_CONFIG } from '../data/championship';
 interface FooterProps {
   onNavigate: (sectionId: string) => void;
   onOpenMobileApp: () => void;
+  onReplayCurtain: () => void;
 }
 
-export function Footer({ onNavigate, onOpenMobileApp }: FooterProps) {
+export function Footer({ onNavigate, onOpenMobileApp, onReplayCurtain }: FooterProps) {
   return (
     <footer className="no-print bg-[#0E1726] text-[#D9CFC0]">
       <div className="max-w-7xl mx-auto px-5 sm:px-8 py-12 flex flex-col md:flex-row md:items-center justify-between gap-8">
@@ -49,6 +50,13 @@ export function Footer({ onNavigate, onOpenMobileApp }: FooterProps) {
             className="text-[#E8CE82] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Mobile App
+          </button>
+          <button
+            type="button"
+            onClick={onReplayCurtain}
+            className="text-[#E8CE82] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Royal Curtain
           </button>
         </nav>
       </div>

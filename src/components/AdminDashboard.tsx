@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  LogOut,
   RefreshCw,
   Search,
   Trash2,
@@ -72,6 +73,7 @@ interface AdminDashboardProps {
   onOpenPublicSite: () => void;
   onOpenCredentialStudio: () => void;
   onEditionsChanged: (editions: EditionRecord[]) => void;
+  onLogOff: () => void;
 }
 
 const STATUS_LABELS: Record<PaymentStatus, string> = {
@@ -109,6 +111,7 @@ export function AdminDashboard({
   onOpenPublicSite,
   onOpenCredentialStudio,
   onEditionsChanged,
+  onLogOff,
 }: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [editions, setEditions] = useState<EditionRecord[]>([]);
@@ -666,6 +669,15 @@ export function AdminDashboard({
             >
               View Public Site
               <ExternalLink className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onLogOff}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-[#E8CE82]/55 text-[#E8CE82] hover:bg-[#E8CE82] hover:text-[#0E1726] transition-colors rounded-sm cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Log Off
             </button>
           </div>
         </div>

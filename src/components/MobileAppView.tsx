@@ -23,7 +23,6 @@ import {
 } from '../data/championship';
 import {
   lookupRecognitionFromFirebase,
-  signOutAccount,
   submitRegistrationToFirebase,
 } from '../lib/firebase';
 import {
@@ -52,6 +51,7 @@ interface MobileAppViewProps {
   onSwitchToDesktop: () => void;
   onOpenAdminDashboard: () => void;
   onRefreshStanding: () => void;
+  onLogOff: () => void;
   testBusy: boolean;
   isAdmin: boolean;
 }
@@ -71,6 +71,7 @@ export function MobileAppView({
   onSwitchToDesktop,
   onOpenAdminDashboard,
   onRefreshStanding,
+  onLogOff,
   testBusy,
   isAdmin,
 }: MobileAppViewProps) {
@@ -223,6 +224,17 @@ export function MobileAppView({
           >
             <Monitor className="w-5 h-5" />
           </button>
+
+          {currentUser && (
+            <button
+              type="button"
+              aria-label="Log off"
+              onClick={onLogOff}
+              className="w-11 h-11 inline-flex items-center justify-center rounded-xl cursor-pointer"
+            >
+              <LogOut className="w-5 h-5" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -307,11 +319,11 @@ export function MobileAppView({
                     </div>
                     <button
                       type="button"
-                      onClick={() => void signOutAccount()}
+                      onClick={onLogOff}
                       className="min-h-[40px] px-3 text-xs font-semibold rounded-lg border border-current/20 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                     >
                       <LogOut className="w-3.5 h-3.5" />
-                      Out
+                      Log Off
                     </button>
                   </div>
 
