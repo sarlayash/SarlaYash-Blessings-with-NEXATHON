@@ -1,5 +1,5 @@
 import heroHallImg from '../assets/images/hero_nexathon_hall_1798602894164.jpg';
-import goldSealImg from '../assets/images/nexathon_gold_seal_1798602894763.jpg';
+import officialLogoImg from '../assets/images/sarlayash_official_logo.png';
 import bannerBackdropImg from '../assets/images/nexathon_championship_banner_1798602895367.jpg';
 
 export const CHAMPIONSHIP_CONFIG = {
@@ -31,7 +31,8 @@ export const CHAMPIONSHIP_CONFIG = {
   },
   assets: {
     heroHall: heroHallImg,
-    goldSeal: goldSealImg,
+    goldSeal: officialLogoImg,
+    officialLogo: officialLogoImg,
     bannerBackdrop: bannerBackdropImg,
   },
 } as const;
@@ -446,7 +447,7 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     bodyEn: 'Sign in with Google between the 1st and 25th (9:00 AM–6:00 PM IST), pay ₹199 via UPI, and submit your UTR reference for manual verification.',
     titleHi: 'अपना पंजीकरण सत्यापित करें',
     bodyHi: '1 से 25 तारीख (सुबह 9 से शाम 6 बजे IST) के बीच Google से साइन इन करें, ₹199 का UPI भुगतान करें और UTR दर्ज करें।',
-    image: goldSealImg,
+    image: officialLogoImg,
   },
   {
     step: '04 / 06',
@@ -470,7 +471,7 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     bodyEn: 'Approved champions receive the ₹11,000 monthly prize, official badge pack, QR-verified Certificate of Championship, and signed Letter of Recognition.',
     titleHi: 'स्थायी वैश्विक सम्मान',
     bodyHi: 'विजेता को ₹11,000 नकद पुरस्कार, आधिकारिक बैज, QR-सत्यापित प्रमाणपत्र और सम्मान पत्र प्राप्त होता है।',
-    image: goldSealImg,
+    image: officialLogoImg,
   },
 ];
 

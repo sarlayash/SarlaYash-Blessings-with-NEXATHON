@@ -11,9 +11,16 @@ export function Footer({ onNavigate, onOpenMobileApp, onReplayCurtain }: FooterP
     <footer className="no-print bg-[#0E1726] text-[#D9CFC0]">
       <div className="max-w-7xl mx-auto px-5 sm:px-8 py-12 flex flex-col md:flex-row md:items-center justify-between gap-8">
         <div className="space-y-2">
-          <p className="font-serif text-2xl font-bold tracking-[0.06em] text-white">
-            NEXATHON
-          </p>
+          <div className="flex items-center gap-3">
+            <img
+              src={CHAMPIONSHIP_CONFIG.assets.officialLogo}
+              alt="SarlaYash Blessings official seal"
+              className="w-10 h-10 rounded-full object-contain shrink-0"
+            />
+            <p className="font-serif text-2xl font-bold tracking-[0.06em] text-white">
+              NEXATHON
+            </p>
+          </div>
           <p className="text-xs text-[#E8CE82]">
             {CHAMPIONSHIP_CONFIG.fullTitle} · {CHAMPIONSHIP_CONFIG.poweredBy}
           </p>

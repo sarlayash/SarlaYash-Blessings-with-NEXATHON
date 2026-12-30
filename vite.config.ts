@@ -13,6 +13,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        includeAssets: ['favicon.ico', 'favicon-32x32.png', 'favicon-64x64.png', 'apple-touch-icon.png', 'icon.png'],
         manifest: {
           id: './',
           name: 'SarlaYash Blessings with NEXATHON',

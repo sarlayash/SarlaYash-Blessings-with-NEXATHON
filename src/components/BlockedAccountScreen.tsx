@@ -22,8 +22,15 @@ export function BlockedAccountScreen({ standing, onSignOut }: BlockedAccountScre
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-[#FAF6EE] flex items-center justify-center p-5">
       <div className="max-w-lg w-full bg-[#FFFFFF] border border-[#D8CEBE] rounded-2xl p-6 sm:p-10 space-y-6">
-        <div className="space-y-2">
-          <ShieldAlert className="w-8 h-8 text-[#8B261D]" />
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <img
+              src={CHAMPIONSHIP_CONFIG.assets.officialLogo}
+              alt="SarlaYash Blessings official seal"
+              className="w-12 h-12 rounded-full object-contain shrink-0"
+            />
+            <ShieldAlert className="w-7 h-7 text-[#8B261D]" />
+          </div>
           <p className="text-xs font-mono tracking-[0.14em] text-[#8B261D]">
             ACCOUNT PERMANENTLY BLOCKED
           </p>

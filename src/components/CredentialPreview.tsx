@@ -128,6 +128,14 @@ export function CredentialPreview({ record, mode }: CredentialPreviewProps) {
               <p className="text-xs text-[#5E5850]">Founder & Authorised Signatory</p>
               <p className="text-xs text-[#5E5850]">{CHAMPIONSHIP_CONFIG.fullTitle}</p>
             </div>
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full overflow-hidden border-2 border-[#C9A24B] bg-[#060C18] shrink-0 mx-auto sm:mx-0">
+              <img
+                src={CHAMPIONSHIP_CONFIG.assets.officialLogo}
+                alt="SarlaYash Blessings Official Seal"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain"
+              />
+            </div>
             <div className="flex items-center gap-4">
               <div className="text-right">
                 <p className="text-[11px] text-[#5E5850]">Public verification</p>
@@ -262,13 +270,13 @@ export function CredentialPreview({ record, mode }: CredentialPreviewProps) {
               <p className="text-[11px] text-[#5E5850]">Authorised Signatory</p>
             </div>
 
-            <div className="w-16 h-16 rounded-full bg-[#0E1726] border-2 border-[#C9A24B] flex flex-col items-center justify-center shrink-0">
-              <span className="font-serif text-lg font-semibold text-[#E8CE82] leading-none">
-                NX
-              </span>
-              <span className="text-[8px] font-mono text-[#D9CFC0] tracking-[0.12em] mt-0.5">
-                SEAL
-              </span>
+            <div className="w-20 h-20 rounded-full overflow-hidden bg-[#060C18] border-2 border-[#C9A24B] flex items-center justify-center shrink-0">
+              <img
+                src={CHAMPIONSHIP_CONFIG.assets.officialLogo}
+                alt="SarlaYash Blessings Official Seal"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain"
+              />
             </div>
 
             <div className="flex items-center gap-3">

@@ -620,18 +620,25 @@ export function AdminDashboard({
       {/* Obsidian Command Header */}
       <div className="bg-[#0E1726] text-[#FAF8F4] border-b border-[#C9A24B]/30">
         <div className="max-w-7xl mx-auto px-5 sm:px-8 py-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-mono tracking-[0.16em] text-[#E8CE82]">
-              GLOBAL OPERATIONS COMMAND CENTER · {adminUser.email}
-            </p>
-            <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-white">
-              NEXATHON Monthly Administration
-            </h1>
-            <p className="text-xs text-[#D9CFC0]">
-              Scalable cursor-paginated ledger supporting up to{' '}
-              {CHAMPIONSHIP_CONFIG.maxCapacityPerEdition.toLocaleString()} registrations per
-              monthly edition · Prize grant {CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted} / mo
-            </p>
+          <div className="flex items-start gap-4">
+            <img
+              src={CHAMPIONSHIP_CONFIG.assets.officialLogo}
+              alt="SarlaYash Blessings official seal"
+              className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-contain shrink-0 mt-0.5"
+            />
+            <div className="space-y-1.5 min-w-0">
+              <p className="text-[11px] font-mono tracking-[0.16em] text-[#E8CE82] break-all">
+                GLOBAL OPERATIONS COMMAND CENTER · {adminUser.email}
+              </p>
+              <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-white">
+                NEXATHON Monthly Administration
+              </h1>
+              <p className="text-xs text-[#D9CFC0]">
+                Scalable cursor-paginated ledger supporting up to{' '}
+                {CHAMPIONSHIP_CONFIG.maxCapacityPerEdition.toLocaleString()} registrations per
+                monthly edition · Prize grant {CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted} / mo
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">

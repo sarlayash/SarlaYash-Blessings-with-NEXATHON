@@ -292,22 +292,26 @@ export async function renderCertificateCanvas(record: CredentialRecord): Promise
   ctx.font = '400 20px "Plus Jakarta Sans", sans-serif';
   ctx.fillText('SarlaYash Blessings with NEXATHON', 220, footY + 136);
 
-  // Center embossed seal text
+  // Center embossed official SarlaYash seal
+  const certSealImg = sealImg ?? (await loadImage(CHAMPIONSHIP_CONFIG.assets.officialLogo));
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#0E1726';
+  ctx.fillStyle = '#060C18';
   ctx.beginPath();
-  ctx.arc(width / 2, footY + 62, 74, 0, Math.PI * 2);
+  ctx.arc(width / 2, footY + 62, 80, 0, Math.PI * 2);
   ctx.fill();
+  if (certSealImg) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(width / 2, footY + 62, 74, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(certSealImg, width / 2 - 74, footY + 62 - 74, 148, 148);
+    ctx.restore();
+  }
   ctx.strokeStyle = '#C9A24B';
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 3.5;
   ctx.beginPath();
-  ctx.arc(width / 2, footY + 62, 62, 0, Math.PI * 2);
+  ctx.arc(width / 2, footY + 62, 76, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.fillStyle = '#E8CE82';
-  ctx.font = '600 26px "Cormorant Garamond", Georgia, serif';
-  ctx.fillText('NX', width / 2, footY + 56);
-  ctx.font = '500 15px "IBM Plex Mono", monospace';
-  ctx.fillText('VERIFIED', width / 2, footY + 86);
 
   // Right QR verification
   const qrDataUrl = await generateVerificationQrDataUrl(record.id);
@@ -497,6 +501,26 @@ export async function renderLorCanvas(record: CredentialRecord): Promise<HTMLCan
   ctx.fillText('Founder & Authorised Signatory', marginX, sigY + 100);
   ctx.fillText('SarlaYash Blessings with NEXATHON', marginX, sigY + 134);
 
+  // Center embossed official SarlaYash seal on LOR footer
+  const lorFooterSeal = sealImg ?? (await loadImage(CHAMPIONSHIP_CONFIG.assets.officialLogo));
+  ctx.fillStyle = '#060C18';
+  ctx.beginPath();
+  ctx.arc(width / 2, sigY + 42, 84, 0, Math.PI * 2);
+  ctx.fill();
+  if (lorFooterSeal) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(width / 2, sigY + 42, 78, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(lorFooterSeal, width / 2 - 78, sigY + 42 - 78, 156, 156);
+    ctx.restore();
+  }
+  ctx.strokeStyle = '#C9A24B';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.arc(width / 2, sigY + 42, 80, 0, Math.PI * 2);
+  ctx.stroke();
+
   const qrDataUrl = await generateVerificationQrDataUrl(record.id);
   const qrImg = await loadImage(qrDataUrl);
   if (qrImg) {
@@ -572,10 +596,25 @@ export async function downloadBannerPng(): Promise<void> {
   ctx.lineWidth = 2;
   ctx.strokeRect(42, 42, width - 84, height - 84);
 
+  const bannerLogo = await loadImage(CHAMPIONSHIP_CONFIG.assets.officialLogo);
+  if (bannerLogo) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(154, 156, 52, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(bannerLogo, 102, 104, 104, 104);
+    ctx.restore();
+    ctx.strokeStyle = '#E8CE82';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(154, 156, 52, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
   ctx.textAlign = 'left';
   ctx.fillStyle = '#E8CE82';
   ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('SARLAYASH BLESSINGS WITH NEXATHON  ·  POWERED BY KAPIL', 102, 168);
+  ctx.fillText('SARLAYASH BLESSINGS WITH NEXATHON  ·  POWERED BY KAPIL', 230, 164);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '600 104px "Cormorant Garamond", Georgia, serif';
@@ -670,29 +709,28 @@ export async function downloadBadgePng(
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Center compass emblem
-  ctx.fillStyle = badge.accentHex;
+  // Locked Official SarlaYash Blessings Golden Star Emblem
+  const badgeLogo = await loadImage(CHAMPIONSHIP_CONFIG.assets.officialLogo);
+  const logoCx = cx;
+  const logoCy = cy - 152;
+  const logoR = 148;
+  ctx.fillStyle = '#060C18';
   ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const angle = (i * Math.PI) / 4 - Math.PI / 2;
-    const outer = i % 2 === 0 ? 115 : 62;
-    const inner = 26;
-    const ox = cx + Math.cos(angle) * outer;
-    const oy = cy - 125 + Math.sin(angle) * outer;
-    const ia = angle + Math.PI / 8;
-    const ix = cx + Math.cos(ia) * inner;
-    const iy = cy - 125 + Math.sin(ia) * inner;
-    if (i === 0) ctx.moveTo(ox, oy);
-    else ctx.lineTo(ox, oy);
-    ctx.lineTo(ix, iy);
+  ctx.arc(logoCx, logoCy, logoR + 6, 0, Math.PI * 2);
+  ctx.fill();
+  if (badgeLogo) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(logoCx, logoCy, logoR, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(badgeLogo, logoCx - logoR, logoCy - logoR, logoR * 2, logoR * 2);
+    ctx.restore();
   }
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = badge.surfaceHex;
+  ctx.strokeStyle = badge.accentHex;
+  ctx.lineWidth = 5;
   ctx.beginPath();
-  ctx.arc(cx, cy - 125, 22, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.arc(logoCx, logoCy, logoR + 2, 0, Math.PI * 2);
+  ctx.stroke();
 
   // Typography inside medallion
   ctx.textAlign = 'center';

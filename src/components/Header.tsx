@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { LogOut, Menu, X } from 'lucide-react';
+import { CHAMPIONSHIP_CONFIG } from '../data/championship';
 import type { BaseAccountSession } from '../domain/NexathonOOP';
 
 interface HeaderProps {
@@ -58,16 +59,21 @@ export function Header({
   return (
     <header className="no-print sticky top-0 z-40 bg-[#FAF8F4]/95 backdrop-blur-sm border-b border-[#E5DFD5]">
       <div className="max-w-7xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
-        {/* Zone 1: Single-element brand wordmark */}
+        {/* Zone 1: Official locked logo mark + brand wordmark */}
         <a
           href="#top"
           onClick={(e) => {
             e.preventDefault();
             handleLink('top');
           }}
-          className="font-serif text-2xl font-bold tracking-[0.06em] text-[#0E1726] whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2.5 font-serif text-2xl font-bold tracking-[0.06em] text-[#0E1726] whitespace-nowrap shrink-0"
         >
-          NEXATHON
+          <img
+            src={CHAMPIONSHIP_CONFIG.assets.officialLogo}
+            alt="SarlaYash Blessings official seal"
+            className="w-9 h-9 rounded-full object-contain shrink-0"
+          />
+          <span>NEXATHON</span>
         </a>
 
         {/* Zone 2: 5 concise single-line text links */}

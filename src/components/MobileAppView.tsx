@@ -201,6 +201,11 @@ export function MobileAppView({
         }`}
       >
         <div className="min-w-0 flex items-center gap-2">
+          <img
+            src={CHAMPIONSHIP_CONFIG.assets.officialLogo}
+            alt="SarlaYash Blessings official seal"
+            className="w-8 h-8 rounded-full object-contain shrink-0"
+          />
           <span className="font-serif text-xl font-bold tracking-wide truncate">
             NEXATHON
           </span>

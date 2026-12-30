@@ -1,4 +1,4 @@
-import type { OfficialBadge } from '../data/championship';
+import { CHAMPIONSHIP_CONFIG, type OfficialBadge } from '../data/championship';
 
 interface OfficialBadgeMarkProps {
   badge: OfficialBadge;
@@ -6,20 +6,28 @@ interface OfficialBadgeMarkProps {
 }
 
 export function OfficialBadgeMark({ badge, size = 180 }: OfficialBadgeMarkProps) {
+  const clipId = `sarlayash-badge-clip-${badge.id}`;
+
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 240 240"
       role="img"
-      aria-label={`${badge.title} — ${badge.subtitle}`}
+      aria-label={`${badge.title} — ${badge.subtitle} (SarlaYash Blessings Official Seal)`}
       className="select-none shrink-0"
     >
-      <circle cx="120" cy="120" r="110" fill={badge.surfaceHex} />
+      <defs>
+        <clipPath id={clipId}>
+          <circle cx="120" cy="84" r="46" />
+        </clipPath>
+      </defs>
+
+      <circle cx="120" cy="120" r="112" fill={badge.surfaceHex} />
       <circle
         cx="120"
         cy="120"
-        r="101"
+        r="104"
         fill="none"
         stroke={badge.accentHex}
         strokeWidth="3"
@@ -27,7 +35,7 @@ export function OfficialBadgeMark({ badge, size = 180 }: OfficialBadgeMarkProps)
       <circle
         cx="120"
         cy="120"
-        r="92"
+        r="96"
         fill="none"
         stroke={badge.accentHex}
         strokeWidth="1"
@@ -35,30 +43,31 @@ export function OfficialBadgeMark({ badge, size = 180 }: OfficialBadgeMarkProps)
         opacity="0.85"
       />
 
-      {/* Precision compass star */}
-      <polygon
-        points="120,44 127,71 148,58 134,82 162,86 135,96 144,120 120,104 96,120 105,96 78,86 106,82 92,58 113,71"
-        fill={badge.accentHex}
+      {/* Locked Official SarlaYash Blessings Golden Star Emblem */}
+      <circle
+        cx="120"
+        cy="84"
+        r="49"
+        fill="#060C18"
+        stroke={badge.accentHex}
+        strokeWidth="2"
       />
-      <circle cx="120" cy="86" r="10" fill={badge.surfaceHex} />
-      <text
-        x="120"
-        y="90"
-        textAnchor="middle"
-        fill="#E8CE82"
-        fontSize="11"
-        fontWeight="700"
-        fontFamily="Cormorant Garamond, Georgia, serif"
-      >
-        {badge.monogram}
-      </text>
+      <image
+        href={CHAMPIONSHIP_CONFIG.assets.officialLogo}
+        x="74"
+        y="38"
+        width="92"
+        height="92"
+        preserveAspectRatio="xMidYMid meet"
+        clipPath={`url(#${clipId})`}
+      />
 
       {/* Architectural divider */}
       <line
-        x1="64"
-        y1="136"
-        x2="176"
-        y2="136"
+        x1="58"
+        y1="142"
+        x2="182"
+        y2="142"
         stroke={badge.accentHex}
         strokeWidth="1"
         opacity="0.6"
@@ -67,7 +76,7 @@ export function OfficialBadgeMark({ badge, size = 180 }: OfficialBadgeMarkProps)
       {/* Badge caption */}
       <text
         x="120"
-        y="156"
+        y="162"
         textAnchor="middle"
         fill="#FFFFFF"
         fontSize="13.5"
@@ -79,7 +88,7 @@ export function OfficialBadgeMark({ badge, size = 180 }: OfficialBadgeMarkProps)
       </text>
       <text
         x="120"
-        y="174"
+        y="179"
         textAnchor="middle"
         fill="#E8CE82"
         fontSize="8.2"
@@ -91,15 +100,15 @@ export function OfficialBadgeMark({ badge, size = 180 }: OfficialBadgeMarkProps)
       </text>
       <text
         x="120"
-        y="196"
+        y="198"
         textAnchor="middle"
         fill="#C9C0B1"
-        fontSize="7"
+        fontSize="6.6"
         fontWeight="500"
         fontFamily="Plus Jakarta Sans, sans-serif"
-        letterSpacing="1.1"
+        letterSpacing="1"
       >
-        NEXATHON · 2027
+        SARLAYASH · NEXATHON · 2027
       </text>
     </svg>
   );

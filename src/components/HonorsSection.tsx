@@ -137,9 +137,17 @@ export function HonorsSection({
               aria-hidden="true"
             />
             <div className="absolute inset-0 p-6 sm:p-10 lg:p-14 flex flex-col justify-between max-w-2xl">
-              <p className="text-[10px] sm:text-xs font-medium tracking-[0.18em] text-[#E8CE82]">
-                {CHAMPIONSHIP_CONFIG.fullTitle} · {CHAMPIONSHIP_CONFIG.poweredBy}
-              </p>
+              <div className="flex items-center gap-3">
+                <img
+                  src={CHAMPIONSHIP_CONFIG.assets.officialLogo}
+                  alt="SarlaYash Blessings official seal"
+                  referrerPolicy="no-referrer"
+                  className="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-contain shrink-0"
+                />
+                <p className="text-[10px] sm:text-xs font-medium tracking-[0.18em] text-[#E8CE82]">
+                  {CHAMPIONSHIP_CONFIG.fullTitle} · {CHAMPIONSHIP_CONFIG.poweredBy}
+                </p>
+              </div>
 
               <div className="space-y-3">
                 <p className="font-serif text-3xl sm:text-5xl lg:text-6xl font-semibold text-white leading-[1.02]">
