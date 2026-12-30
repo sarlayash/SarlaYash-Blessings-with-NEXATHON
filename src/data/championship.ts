@@ -1,3 +1,8 @@
+import heroHallImg from '../assets/images/hero_nexathon_hall_1798602894164.jpg';
+import goldSealImg from '../assets/images/nexathon_gold_seal_1798602894763.jpg';
+import bannerBackdropImg from '../assets/images/nexathon_championship_banner_1798602895367.jpg';
+import certificatePaperImg from '../assets/images/certificate_crest_bg_1798602894401.jpg';
+
 export const CHAMPIONSHIP_CONFIG = {
   brandTitle: 'NEXATHON',
   fullTitle: 'SarlaYash Blessings with NEXATHON',
@@ -16,7 +21,7 @@ export const CHAMPIONSHIP_CONFIG = {
   registrationFeeFormatted: '₹199',
   durationMinutes: 180,
   upiId: '9873152277@PTSBI',
-  upiQrPath: '/upi-qr.jpeg',
+  upiQrPath: `${import.meta.env.BASE_URL}upi-qr.jpeg`,
   adminEmail: 'kapilnarula27july@gmail.com',
   scheduleSummary: {
     opens: '1st calendar day of every month',
@@ -25,10 +30,10 @@ export const CHAMPIONSHIP_CONFIG = {
     reminders: '9:00 AM & 6:00 PM IST',
   },
   assets: {
-    heroHall: '/src/assets/images/hero_nexathon_hall_1798602894164.jpg',
-    goldSeal: '/src/assets/images/nexathon_gold_seal_1798602894763.jpg',
-    bannerBackdrop: '/src/assets/images/nexathon_championship_banner_1798602895367.jpg',
-    certificatePaper: '/src/assets/images/certificate_crest_bg_1798602894401.jpg',
+    heroHall: heroHallImg,
+    goldSeal: goldSealImg,
+    bannerBackdrop: bannerBackdropImg,
+    certificatePaper: certificatePaperImg,
   },
 } as const;
 
