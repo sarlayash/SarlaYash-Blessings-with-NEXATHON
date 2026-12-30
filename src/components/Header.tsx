@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { Menu, X } from 'lucide-react';
 
 interface HeaderProps {
+  isSignedIn: boolean;
   onNavigate: (sectionId: string) => void;
+  onAuthAction: () => void;
 }
 
 const NAV_LINKS = [
@@ -13,7 +15,7 @@ const NAV_LINKS = [
   { id: 'guidelines', label: 'Guidelines' },
 ];
 
-export function Header({ onNavigate }: HeaderProps) {
+export function Header({ isSignedIn, onNavigate, onAuthAction }: HeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const handleLink = (id: string) => {
@@ -57,10 +59,10 @@ export function Header({ onNavigate }: HeaderProps) {
         <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
-            onClick={() => handleLink('register')}
+            onClick={() => (isSignedIn ? handleLink('register') : onAuthAction())}
             className="hidden sm:inline-flex items-center justify-center px-5 py-2 text-xs font-semibold tracking-[0.04em] bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-sm"
           >
-            Register Now
+            {isSignedIn ? 'My Portal' : 'Sign in with Google'}
           </button>
           <button
             type="button"
@@ -89,10 +91,17 @@ export function Header({ onNavigate }: HeaderProps) {
           ))}
           <button
             type="button"
-            onClick={() => handleLink('register')}
+            onClick={() => {
+              setMobileOpen(false);
+              if (isSignedIn) {
+                handleLink('register');
+              } else {
+                onAuthAction();
+              }
+            }}
             className="mt-2 w-full py-3 text-sm font-semibold bg-[#0E1726] text-[#FAF8F4] rounded-sm cursor-pointer"
           >
-            Register Now
+            {isSignedIn ? 'My Portal' : 'Sign in with Google'}
           </button>
         </div>
       )}

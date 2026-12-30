@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { getISTStatus, type ISTStatus } from './data/championship';
-import { subscribeToAuth } from './lib/firebase';
+import { signInWithGoogleAccount, subscribeToAuth } from './lib/firebase';
 import { Header } from './components/Header';
 import { HeroSection } from './components/HeroSection';
 import { TracksSection } from './components/TracksSection';
@@ -14,6 +14,8 @@ import { TutorialModal } from './components/TutorialModal';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authNotice, setAuthNotice] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
   const [istStatus, setIstStatus] = useState<ISTStatus>(() => getISTStatus());
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [initialVerifyId] = useState<string>(() => {
@@ -52,6 +54,22 @@ export default function App() {
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    setAuthBusy(true);
+    setAuthNotice('');
+    try {
+      const result = await signInWithGoogleAccount();
+      if (result.error) {
+        setAuthNotice(result.error);
+      } else if (result.user) {
+        setAuthNotice(`Signed in with Google as ${result.user.email ?? 'verified user'}.`);
+      }
+      handleNavigate('register');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#FAF8F4] text-[#141311] flex flex-col">
       <a
@@ -61,7 +79,11 @@ export default function App() {
         Skip to main content
       </a>
 
-      <Header onNavigate={handleNavigate} />
+      <Header
+        isSignedIn={Boolean(currentUser)}
+        onNavigate={handleNavigate}
+        onAuthAction={() => void handleGoogleSignIn()}
+      />
 
       <main id="main-content" className="flex-1">
         <HeroSection
@@ -75,7 +97,13 @@ export default function App() {
           currentUser={currentUser}
           initialVerifyId={initialVerifyId}
         />
-        <RegistrationPortal currentUser={currentUser} istStatus={istStatus} />
+        <RegistrationPortal
+          currentUser={currentUser}
+          istStatus={istStatus}
+          authNotice={authNotice}
+          authBusy={authBusy}
+          onGoogleSignIn={handleGoogleSignIn}
+        />
         <GuidelinesSection />
       </main>
 
