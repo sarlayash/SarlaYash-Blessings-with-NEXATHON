@@ -3,6 +3,7 @@ import {
   addDoc,
   collection,
   doc,
+  documentId,
   getDoc,
   getDocs,
   limit,
@@ -10,8 +11,12 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
 } from 'firebase/firestore';
 import { CHAMPIONSHIP_CONFIG } from '../data/championship';
 import { getFirestoreDb, isVerifiedAdmin, recordAuditLog } from './firebase';
@@ -147,30 +152,46 @@ export async function fetchNotificationsForUser(
   const db = getFirestoreDb();
   if (!db) return [];
   const channel = isAdmin ? ADMIN_CHANNEL : uid;
+  const mapDoc = (d: { id: string; data: () => Record<string, unknown> }): InAppNotification => {
+    const data = d.data();
+    return {
+      id: d.id,
+      recipientUid: String(data.recipientUid ?? channel),
+      recipientEmail: data.recipientEmail ? String(data.recipientEmail) : undefined,
+      kind: (data.kind as NotificationKind) ?? 'broadcast',
+      title: String(data.title ?? ''),
+      body: String(data.body ?? ''),
+      read: Boolean(data.read),
+      createdAtMs: Number(data.createdAtMs ?? Date.now()),
+      smsPreview: Boolean(data.smsPreview),
+    };
+  };
+
   try {
     const q = query(
       collection(db, 'notifications'),
       where('recipientUid', '==', channel),
       orderBy('createdAtMs', 'desc'),
-      limit(40)
+      limit(50)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      return {
-        id: d.id,
-        recipientUid: String(data.recipientUid ?? channel),
-        recipientEmail: data.recipientEmail ? String(data.recipientEmail) : undefined,
-        kind: (data.kind as NotificationKind) ?? 'broadcast',
-        title: String(data.title ?? ''),
-        body: String(data.body ?? ''),
-        read: Boolean(data.read),
-        createdAtMs: Number(data.createdAtMs ?? Date.now()),
-        smsPreview: Boolean(data.smsPreview),
-      };
-    });
-  } catch {
-    return [];
+    return snap.docs.map((d) => mapDoc({ id: d.id, data: () => d.data() as Record<string, unknown> }));
+  } catch (err) {
+    // Graceful fallback if the composite index (recipientUid + createdAtMs) is not deployed yet
+    try {
+      const fallbackQ = query(
+        collection(db, 'notifications'),
+        where('recipientUid', '==', channel),
+        limit(50)
+      );
+      const snap = await getDocs(fallbackQ);
+      return snap.docs
+        .map((d) => mapDoc({ id: d.id, data: () => d.data() as Record<string, unknown> }))
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+    } catch (fallbackErr) {
+      console.warn('[NEXATHON] Failed to fetch notifications:', err, fallbackErr);
+      return [];
+    }
   }
 }
 
@@ -239,18 +260,16 @@ export async function evaluateLearnerAccount(user: User): Promise<LearnerStandin
         blocked = Boolean(data.blocked);
         blockedReason = data.blockedReason ? String(data.blockedReason) : '';
         blockedAtMs = data.blockedAtMs ? Number(data.blockedAtMs) : undefined;
-        // Backfill missing metadata for legacy user docs so Admin always sees them
+        // Backfill missing metadata for legacy user docs once so Admin always sees them
         if (typeof data.signupAtMs !== 'number' || typeof data.paymentDeadlineMs !== 'number') {
           isNewSignup = false;
           await setDoc(
             userRef,
             {
-              uid: user.uid,
-              email: (user.email ?? '').toLowerCase(),
               displayName: user.displayName ?? data.displayName ?? user.email ?? '',
               authProvider: 'google.com',
-              signupAtMs,
-              paymentDeadlineMs,
+              ...(typeof data.signupAtMs !== 'number' ? { signupAtMs } : {}),
+              ...(typeof data.paymentDeadlineMs !== 'number' ? { paymentDeadlineMs } : {}),
             },
             { merge: true }
           );
@@ -293,19 +312,18 @@ export async function evaluateLearnerAccount(user: User): Promise<LearnerStandin
       // Ignore if rules pending
     }
 
-    // Sync payment flags
+    // Sync non-admin-restricted presence & submitted flag (paymentConfirmed is strictly admin-controlled)
     try {
       await setDoc(
         userRef,
         {
           hasSubmittedPayment,
-          paymentConfirmed,
           lastSeenAtMs: nowMs,
         },
         { merge: true }
       );
-    } catch {
-      // Non-blocking
+    } catch (syncErr) {
+      console.warn('[NEXATHON] Presence sync skipped:', syncErr);
     }
 
     // First sign-up welcome + admin notification
@@ -378,8 +396,8 @@ export async function evaluateLearnerAccount(user: User): Promise<LearnerStandin
         });
 
         void recordAuditLog(
-          'system',
-          'system',
+          user.email ?? 'unknown',
+          'participant',
           'AUTO_BLOCKED_24H',
           user.uid,
           `${user.email} permanently blocked after 24h without payment.`
@@ -430,19 +448,67 @@ export async function evaluateLearnerAccount(user: User): Promise<LearnerStandin
   return { ...base, ...buildStatusLabel(base) };
 }
 
-export async function fetchLearnerStandingsAdmin(): Promise<LearnerStanding[]> {
+async function fetchAllDocsByDocumentId(
+  collectionName: 'users' | 'registrations',
+  batchSize = 500,
+  maxDocs = 10000
+): Promise<QueryDocumentSnapshot[]> {
   const db = getFirestoreDb();
   if (!db) return [];
+  const results: QueryDocumentSnapshot[] = [];
+  let cursor: QueryDocumentSnapshot | null = null;
+
+  while (results.length < maxDocs) {
+    const constraints: QueryConstraint[] = cursor
+      ? [orderBy(documentId()), startAfter(cursor), limit(batchSize)]
+      : [orderBy(documentId()), limit(batchSize)];
+    const snap: QuerySnapshot = await getDocs(
+      query(collection(db, collectionName), ...constraints)
+    );
+    if (snap.empty) break;
+    results.push(...snap.docs);
+    if (snap.docs.length < batchSize) break;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
+  return results;
+}
+
+export interface LearnerStandingsResult {
+  standings: LearnerStanding[];
+  error?: string;
+}
+
+export async function fetchLearnerStandingsWithMeta(): Promise<LearnerStandingsResult> {
+  const db = getFirestoreDb();
+  if (!db) {
+    return { standings: [], error: 'Firestore database is unavailable in this browser session.' };
+  }
+  const errors: string[] = [];
+
   try {
-    // Query WITHOUT orderBy so Firestore NEVER silently drops docs missing signupAtMs!
-    const [usersSnap, regsSnap] = await Promise.allSettled([
-      getDocs(query(collection(db, 'users'), limit(500))),
-      getDocs(query(collection(db, 'registrations'), limit(500))),
+    // Paginate by documentId() so ZERO docs missing signupAtMs are ever dropped,
+    // and scale seamlessly past 500 up to 10,000+ Google sign-ups and registrations.
+    const [usersRes, regsRes] = await Promise.allSettled([
+      fetchAllDocsByDocumentId('users', 500, 10000),
+      fetchAllDocsByDocumentId('registrations', 500, 10000),
     ]);
 
-    const regByUid = new Map<string, { submitted: boolean; confirmed: boolean; email: string; name: string; submittedAtMs: number }>();
-    if (regsSnap.status === 'fulfilled') {
-      regsSnap.value.docs.forEach((d) => {
+    if (usersRes.status === 'rejected') {
+      const msg = (usersRes.reason as { message?: string })?.message ?? 'Could not read users ledger.';
+      errors.push(`Users ledger: ${msg}`);
+    }
+    if (regsRes.status === 'rejected') {
+      const msg =
+        (regsRes.reason as { message?: string })?.message ?? 'Could not read registrations ledger.';
+      errors.push(`Registrations ledger: ${msg}`);
+    }
+
+    const regByUid = new Map<
+      string,
+      { submitted: boolean; confirmed: boolean; email: string; name: string; submittedAtMs: number }
+    >();
+    if (regsRes.status === 'fulfilled') {
+      regsRes.value.forEach((d) => {
         const data = d.data() as Record<string, unknown>;
         const uid = String(data.uid ?? '');
         if (!uid) return;
@@ -462,8 +528,8 @@ export async function fetchLearnerStandingsAdmin(): Promise<LearnerStanding[]> {
     }
 
     const byUid = new Map<string, LearnerStanding>();
-    if (usersSnap.status === 'fulfilled') {
-      usersSnap.value.docs.forEach((d) => {
+    if (usersRes.status === 'fulfilled') {
+      usersRes.value.forEach((d) => {
         const data = d.data() as Record<string, unknown>;
         const regInfo = regByUid.get(d.id);
         const signupAtMs =
@@ -512,10 +578,21 @@ export async function fetchLearnerStandingsAdmin(): Promise<LearnerStanding[]> {
       byUid.set(uid, { ...base, ...buildStatusLabel(base) });
     });
 
-    return Array.from(byUid.values()).sort((a, b) => b.signupAtMs - a.signupAtMs);
-  } catch {
-    return [];
+    const standings = Array.from(byUid.values()).sort((a, b) => b.signupAtMs - a.signupAtMs);
+    return {
+      standings,
+      error: errors.length ? `${errors.join(' · ')} Ensure latest firestore.rules are deployed.` : undefined,
+    };
+  } catch (err) {
+    const msg = (err as { message?: string })?.message ?? 'Unexpected error reading learner standings.';
+    console.warn('[NEXATHON] fetchLearnerStandingsWithMeta failed:', err);
+    return { standings: [], error: msg };
   }
+}
+
+export async function fetchLearnerStandingsAdmin(): Promise<LearnerStanding[]> {
+  const { standings } = await fetchLearnerStandingsWithMeta();
+  return standings;
 }
 
 export async function setLearnerBlockedAdmin(

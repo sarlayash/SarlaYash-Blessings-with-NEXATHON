@@ -166,31 +166,39 @@ export async function signInWithGoogleAccount(): Promise<{ user?: User; error?: 
             ? existingData.paymentDeadlineMs
             : signupAtMs + 24 * 60 * 60 * 1000;
 
-        await setDoc(
-          userRef,
-          {
-            uid: result.user.uid,
-            email: (result.user.email ?? '').toLowerCase(),
-            displayName: result.user.displayName ?? result.user.email ?? '',
-            authProvider: 'google.com',
-            role,
-            signupAtMs,
-            paymentDeadlineMs,
-            lastSignInAtMs: nowMs,
-            lastSignInAt: serverTimestamp(),
-            ...(existingData
-              ? {}
-              : {
-                  signupAt: serverTimestamp(),
-                  blocked: false,
-                  hasSubmittedPayment: false,
-                  paymentConfirmed: false,
-                }),
-          },
-          { merge: true }
+        const hasImmutableFields = Boolean(
+          existingData &&
+            typeof existingData.signupAtMs === 'number' &&
+            typeof existingData.paymentDeadlineMs === 'number' &&
+            existingData.uid &&
+            existingData.email &&
+            existingData.role
         );
-      } catch {
-        // Non-blocking
+
+        const updatePayload: Record<string, unknown> = {
+          displayName: result.user.displayName ?? result.user.email ?? '',
+          authProvider: 'google.com',
+          lastSignInAtMs: nowMs,
+          lastSignInAt: serverTimestamp(),
+        };
+
+        if (!hasImmutableFields) {
+          updatePayload.uid = result.user.uid;
+          updatePayload.email = (result.user.email ?? '').toLowerCase();
+          updatePayload.role = role;
+          updatePayload.signupAtMs = signupAtMs;
+          updatePayload.paymentDeadlineMs = paymentDeadlineMs;
+        }
+        if (!existingData) {
+          updatePayload.signupAt = serverTimestamp();
+          updatePayload.blocked = false;
+          updatePayload.hasSubmittedPayment = false;
+          updatePayload.paymentConfirmed = false;
+        }
+
+        await setDoc(userRef, updatePayload, { merge: true });
+      } catch (profileErr) {
+        console.warn('[NEXATHON] Could not sync user profile:', profileErr);
       }
       try {
         await addDoc(collection(firestoreInstance, 'users', result.user.uid, 'sessions'), {

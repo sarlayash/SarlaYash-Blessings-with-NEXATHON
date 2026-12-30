@@ -16,45 +16,102 @@ service cloud.firestore {
         && request.auth.token.email.lower() == 'kapilnarula27july@gmail.com';
     }
 
+    function isValidNonAdminNotification(data) {
+      return data.recipientUid is string
+        && data.title is string
+        && data.title.size() <= 160
+        && data.body is string
+        && data.body.size() <= 600
+        && data.read == false
+        && (
+          (
+            data.recipientUid == request.auth.uid
+            && data.kind in ['welcome', 'reminder', 'warning', 'blocked', 'payment', 'test']
+          )
+          ||
+          (
+            data.recipientUid == 'ADMIN'
+            && data.kind in ['admin_alert', 'payment']
+          )
+        );
+    }
+
     // Participant private profiles, 24h payment deadlines, blocking state & sessions
     match /users/{uid} {
       allow read: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);
+
       allow create: if isAdmin() || (
         isGoogleAuth()
         && request.auth.uid == uid
+        && (!('role' in request.resource.data) || request.resource.data.role == 'participant')
+        && (!('email' in request.resource.data) || request.resource.data.email.lower() == request.auth.token.email.lower())
         && (!('paymentConfirmed' in request.resource.data) || request.resource.data.paymentConfirmed == false)
         && (!('blocked' in request.resource.data) || request.resource.data.blocked == false)
+        && request.resource.data.signupAtMs is number
+        && request.resource.data.paymentDeadlineMs == request.resource.data.signupAtMs + 86400000
       );
+
       allow update: if isAdmin() || (
         isGoogleAuth()
         && request.auth.uid == uid
-        && (resource.data.blocked != true || request.resource.data.blocked == true)
-        && (!('paymentConfirmed' in request.resource.data) || request.resource.data.paymentConfirmed == resource.data.paymentConfirmed)
+        // Immutable identity & admin-only standing fields
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'role', 'paymentConfirmed', 'uid', 'email'
+        ]))
+        // Deadlines cannot be tampered with once initialized (allow one-time backfill on legacy docs)
+        && (
+          !('signupAtMs' in resource.data)
+          || request.resource.data.signupAtMs == resource.data.signupAtMs
+        )
+        && (
+          !('paymentDeadlineMs' in resource.data)
+          || request.resource.data.paymentDeadlineMs == resource.data.paymentDeadlineMs
+        )
+        // Non-admin can never un-block themselves; self-block allowed only after deadline expires
+        && (
+          request.resource.data.blocked == resource.data.blocked
+          || (
+            resource.data.blocked != true
+            && request.resource.data.blocked == true
+            && ('paymentDeadlineMs' in resource.data)
+            && request.time.toMillis() >= resource.data.paymentDeadlineMs
+          )
+        )
       );
 
       match /sessions/{sessionId} {
         allow read: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);
-        allow create: if isGoogleAuth() && request.auth.uid == uid;
+        allow create: if isAdmin() || (
+          isGoogleAuth()
+          && request.auth.uid == uid
+          && request.resource.data.provider == 'google.com'
+          && request.resource.data.role == 'participant'
+        );
       }
     }
 
-    // Registrations (scalable up to 5,000+ per edition)
+    // Registrations (scalable to 5,000+ per edition via cursor pagination)
     match /registrations/{regId} {
       allow create: if isGoogleAuth()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.email.lower() == request.auth.token.email.lower()
         && request.resource.data.paymentStatus == 'pending_verification'
         && request.resource.data.utr is string
-        && request.resource.data.utr.size() >= 6;
+        && request.resource.data.utr.size() >= 6
+        && request.resource.data.utr.size() <= 40;
       allow read: if isAdmin() || (isGoogleAuth() && resource.data.uid == request.auth.uid);
       allow update, delete: if isAdmin();
     }
 
-    // In-app notifications & automated 24h reminders
+    // In-app notifications & automated 24h reminders (anti-spoofing enforced)
     match /notifications/{notifId} {
       allow read: if isAdmin() || (isGoogleAuth() && resource.data.recipientUid == request.auth.uid);
-      allow create: if isAdmin() || isGoogleAuth();
-      allow update: if isAdmin() || (isGoogleAuth() && resource.data.recipientUid == request.auth.uid);
+      allow create: if isAdmin() || (isGoogleAuth() && isValidNonAdminNotification(request.resource.data));
+      allow update: if isAdmin() || (
+        isGoogleAuth()
+        && resource.data.recipientUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+      );
       allow delete: if isAdmin();
     }
 
@@ -81,10 +138,17 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Full activity & audit log
+    // Full activity & audit log (immutable, validated actor identity)
     match /audit_logs/{logId} {
       allow read: if isAdmin();
-      allow create: if isGoogleAuth();
+      allow create: if isAdmin() || (
+        isGoogleAuth()
+        && request.resource.data.actorEmail is string
+        && request.resource.data.actorEmail.lower() == request.auth.token.email.lower()
+        && request.resource.data.actorRole == 'participant'
+        && request.resource.data.details is string
+        && request.resource.data.details.size() <= 400
+      );
       allow update, delete: if false;
     }
   }

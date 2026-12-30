@@ -42,7 +42,7 @@ import {
 } from '../lib/firebase';
 import {
   ADMIN_CHANNEL,
-  fetchLearnerStandingsAdmin,
+  fetchLearnerStandingsWithMeta,
   formatCountdown,
   run24hBlockSweepAdmin,
   sendAdHocNotification,
@@ -150,6 +150,7 @@ export function AdminDashboard({
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [auditSearch, setAuditSearch] = useState('');
   const [globalBusy, setGlobalBusy] = useState(false);
+  const [ledgerError, setLedgerError] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Edition creation form
@@ -196,7 +197,7 @@ export function AdminDashboard({
   const loadAll = useCallback(async () => {
     setGlobalBusy(true);
     try {
-      const [edList, statsRes, credList, payList, annList, logs, learnerList] =
+      const [edList, statsRes, credList, payList, annList, logs, learnerRes] =
         await Promise.all([
           fetchEditions(),
           fetchAdminAggregatedStats(selectedEditionId),
@@ -204,7 +205,7 @@ export function AdminDashboard({
           fetchPayouts(),
           fetchAnnouncements(),
           fetchAuditLogsAdmin(150),
-          fetchLearnerStandingsAdmin(),
+          fetchLearnerStandingsWithMeta(),
         ]);
       setEditions(edList);
       onEditionsChanged(edList);
@@ -213,7 +214,8 @@ export function AdminDashboard({
       setPayouts(payList);
       setAnnouncements(annList);
       setAuditLogs(logs);
-      setLearners(learnerList);
+      setLearners(learnerRes.standings);
+      setLedgerError(learnerRes.error ?? '');
     } finally {
       setGlobalBusy(false);
     }
@@ -518,8 +520,9 @@ export function AdminDashboard({
           ? `Auto-block sweep permanently blocked ${count} overdue unpaid account(s) and sent in-app alerts.`
           : 'No overdue unpaid learner accounts exceeded the 24-hour window.'
       );
-      const updated = await fetchLearnerStandingsAdmin();
-      setLearners(updated);
+      const updated = await fetchLearnerStandingsWithMeta();
+      setLearners(updated.standings);
+      setLedgerError(updated.error ?? '');
     } finally {
       setSweepBusy(false);
     }
@@ -725,6 +728,14 @@ export function AdminDashboard({
 
       {/* Main Admin Workspace Content */}
       <div className="max-w-7xl mx-auto px-5 sm:px-8 py-8 space-y-8">
+        {ledgerError && (
+          <div
+            role="alert"
+            className="border border-[#C98A82] bg-[#FDF2F0] text-[#7A1E16] px-4 py-3 text-xs leading-relaxed rounded-sm"
+          >
+            <strong className="font-semibold">Firestore sync warning:</strong> {ledgerError}
+          </div>
+        )}
         {/* Top 4 Server-Aggregated KPIs */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-[#E5DFD5] bg-[#FFFFFF] divide-y sm:divide-y-0 sm:divide-x divide-[#E5DFD5]">
           <div className="p-6 space-y-1.5">

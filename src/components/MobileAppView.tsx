@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  Award,
   Bell,
   Check,
   Copy,
   CreditCard,
+  Download,
   Home,
+  Lock,
   LogOut,
   Monitor,
   Moon,
@@ -16,11 +19,25 @@ import {
 import {
   CHAMPIONSHIP_CONFIG,
   CHAMPIONSHIP_TRACKS,
+  OFFICIAL_BADGES,
   SPECIMEN_CREDENTIALS,
   type CredentialRecord,
   type EditionRecord,
   type ISTStatus,
+  type OfficialBadge,
 } from '../data/championship';
+import {
+  CertificateArtifact,
+  DigitalBadgeArtifact,
+  LetterOfRecognitionArtifact,
+  type BaseAccountSession,
+} from '../domain/NexathonOOP';
+import {
+  downloadBadgePng,
+  downloadCertificatePdf,
+  downloadCertificatePng,
+  downloadLorPdf,
+} from '../lib/exporters';
 import {
   lookupRecognitionFromFirebase,
   submitRegistrationToFirebase,
@@ -32,12 +49,15 @@ import {
   type LearnerStanding,
 } from '../lib/lifecycle';
 import { NotificationsCenter } from './NotificationsCenter';
+import { OfficialBadgeMark } from './OfficialBadgeMark';
 import { PWAInstallButton } from './PWAInstallButton';
 
-type MobileTab = 'home' | 'register' | 'alerts' | 'verify';
+type MobileTab = 'home' | 'register' | 'vault' | 'alerts' | 'verify';
 
 interface MobileAppViewProps {
   currentUser: User | null;
+  session: BaseAccountSession;
+  issuedCredentials: CredentialRecord[];
   standing: LearnerStanding | null;
   istStatus: ISTStatus;
   editions: EditionRecord[];
@@ -58,6 +78,8 @@ interface MobileAppViewProps {
 
 export function MobileAppView({
   currentUser,
+  session,
+  issuedCredentials,
   standing,
   istStatus,
   editions,
@@ -95,8 +117,45 @@ export function MobileAppView({
   const [verifyResult, setVerifyResult] = useState<CredentialRecord | null>(null);
   const [verifyChecked, setVerifyChecked] = useState(false);
   const [verifyBusy, setVerifyBusy] = useState(false);
+  const [vaultBusyId, setVaultBusyId] = useState<string | null>(null);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const handleMobileBadgeDownload = async (
+    badge: OfficialBadge,
+    matchingIssued?: CredentialRecord
+  ) => {
+    const artifact = new DigitalBadgeArtifact(badge, matchingIssued);
+    if (!artifact.isUnlockedFor(session, issuedCredentials)) return;
+    setVaultBusyId(`badge-${badge.id}`);
+    try {
+      await downloadBadgePng(
+        badge,
+        matchingIssued?.issuedAtDisplay ?? `${istStatus.formattedClock} IST`
+      );
+    } finally {
+      setVaultBusyId(null);
+    }
+  };
+
+  const handleMobileCredentialDownload = async (
+    record: CredentialRecord,
+    format: 'png' | 'pdf' | 'lor'
+  ) => {
+    const artifact =
+      format === 'lor'
+        ? new LetterOfRecognitionArtifact(record)
+        : new CertificateArtifact(record);
+    if (!artifact.isUnlockedFor(session, issuedCredentials)) return;
+    setVaultBusyId(`${record.id}-${format}`);
+    try {
+      if (format === 'png') await downloadCertificatePng(record);
+      else if (format === 'pdf') await downloadCertificatePdf(record);
+      else await downloadLorPdf(record);
+    } finally {
+      setVaultBusyId(null);
+    }
+  };
 
   // Eye-friendly palette variables
   const bgCls = eyeNight ? 'bg-[#141B24] text-[#EAE5DC]' : 'bg-[#FAF6EE] text-[#1F2937]';
@@ -500,6 +559,181 @@ export function MobileAppView({
           </div>
         )}
 
+        {tab === 'vault' && (
+          <div className="space-y-4">
+            <div className={`border rounded-2xl p-4 space-y-2 ${cardCls}`}>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-serif text-2xl font-semibold">My Vault</h2>
+                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#8A611C]">
+                  <Lock className="w-3.5 h-3.5" />
+                  Admin-Locked
+                </span>
+              </div>
+              <p className={`text-xs leading-relaxed ${mutedCls}`}>
+                Certificates, Letters of Recognition, and official badges remain locked until
+                issued to your verified Google account by the administrator.
+              </p>
+              <p className="text-[11px] font-mono text-[#8A611C] tabular-nums">
+                Live IST: {istStatus.formattedClock}
+              </p>
+            </div>
+
+            {!currentUser ? (
+              <div className={`border rounded-2xl p-5 space-y-3 text-center ${cardCls}`}>
+                <Lock className="w-7 h-7 mx-auto text-[#8A611C]" />
+                <p className="text-sm font-medium">Sign in with Google to view your vault.</p>
+                <button
+                  type="button"
+                  onClick={() => void onGoogleSignIn()}
+                  disabled={authBusy}
+                  className="w-full min-h-[46px] text-sm font-semibold bg-[#0E1726] text-white rounded-xl cursor-pointer disabled:opacity-60"
+                >
+                  {authBusy ? 'Signing in…' : 'Sign In with Google'}
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className={`border rounded-2xl p-4 space-y-3 ${cardCls}`}>
+                  <h3 className="text-xs font-mono tracking-wider text-[#8A611C]">
+                    ISSUED CERTIFICATES &amp; LOR ({issuedCredentials.length})
+                  </h3>
+                  {issuedCredentials.length === 0 ? (
+                    <div className="py-4 text-center space-y-1.5">
+                      <Lock className="w-6 h-6 mx-auto text-[#8A611C]/80" />
+                      <p className="text-sm font-medium">No credentials issued yet.</p>
+                      <p className={`text-xs ${mutedCls}`}>
+                        Once the administrator issues your record, download buttons unlock here
+                        automatically.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {issuedCredentials.map((rec) => {
+                        const unlocked = new CertificateArtifact(rec).isUnlockedFor(
+                          session,
+                          issuedCredentials
+                        );
+                        return (
+                          <div
+                            key={rec.id}
+                            className={`border rounded-xl p-3.5 space-y-2.5 ${cardCls}`}
+                          >
+                            <div>
+                              <p className="text-xs font-mono text-[#8A611C]">{rec.id}</p>
+                              <p className="font-serif text-xl font-semibold leading-tight mt-0.5">
+                                {rec.title}
+                              </p>
+                              <p className={`text-xs mt-0.5 ${mutedCls}`}>
+                                {rec.edition} · {rec.score} ·{' '}
+                                {rec.issuedAtDisplay ?? `${istStatus.formattedClock} IST`}
+                              </p>
+                            </div>
+                            {unlocked ? (
+                              <div className="grid grid-cols-3 gap-2">
+                                <button
+                                  type="button"
+                                  disabled={vaultBusyId !== null}
+                                  onClick={() => void handleMobileCredentialDownload(rec, 'png')}
+                                  className="min-h-[42px] px-2 text-[11px] font-semibold bg-[#0E1726] text-white rounded-lg inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  PNG
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={vaultBusyId !== null}
+                                  onClick={() => void handleMobileCredentialDownload(rec, 'pdf')}
+                                  className="min-h-[42px] px-2 text-[11px] font-semibold bg-[#0E1726] text-white rounded-lg inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  PDF
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={vaultBusyId !== null}
+                                  onClick={() => void handleMobileCredentialDownload(rec, 'lor')}
+                                  className="min-h-[42px] px-2 text-[11px] font-semibold border border-[#C9A24B] text-[#8A611C] rounded-lg inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  LOR
+                                </button>
+                              </div>
+                            ) : (
+                              <p className="inline-flex items-center gap-1.5 text-xs text-[#8B261D]">
+                                <Lock className="w-3.5 h-3.5" />
+                                Locked pending valid admin issuance
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className={`border rounded-2xl p-4 space-y-3 ${cardCls}`}>
+                  <h3 className="text-xs font-mono tracking-wider text-[#8A611C]">
+                    OFFICIAL DIGITAL BADGES
+                  </h3>
+                  <div className="grid grid-cols-2 gap-3">
+                    {OFFICIAL_BADGES.map((badge) => {
+                      const matchingIssued = issuedCredentials.find(
+                        (rec) =>
+                          rec.status === 'valid' &&
+                          (rec.badgeTier === badge.id ||
+                            rec.title.toLowerCase().includes(badge.id))
+                      );
+                      const isUnlocked = new DigitalBadgeArtifact(
+                        badge,
+                        matchingIssued
+                      ).isUnlockedFor(session, issuedCredentials);
+                      return (
+                        <div
+                          key={badge.id}
+                          className={`border rounded-xl p-3 flex flex-col items-center text-center gap-2 ${cardCls}`}
+                        >
+                          <div className={isUnlocked ? '' : 'opacity-55'}>
+                            <OfficialBadgeMark badge={badge} size={96} />
+                          </div>
+                          <p className="font-serif text-sm font-semibold leading-tight">
+                            {badge.title}
+                          </p>
+                          {isUnlocked ? (
+                            <button
+                              type="button"
+                              disabled={vaultBusyId !== null}
+                              onClick={() => void handleMobileBadgeDownload(badge, matchingIssued)}
+                              className="w-full min-h-[38px] text-[11px] font-semibold bg-[#0E1726] text-white rounded-lg inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-60"
+                            >
+                              <Download className="w-3 h-3" />
+                              Save PNG
+                            </button>
+                          ) : (
+                            <span className={`inline-flex items-center gap-1 text-[10px] font-mono ${mutedCls}`}>
+                              <Lock className="w-3 h-3" />
+                              Locked
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={onOpenAdminDashboard}
+                    className="w-full min-h-[46px] text-xs font-semibold bg-[#E8CE82] text-[#0E1726] rounded-xl cursor-pointer"
+                  >
+                    Open Admin Command Center (Issue Credentials)
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
         {tab === 'alerts' && (
           <NotificationsCenter
             notifications={notifications}
@@ -574,10 +808,10 @@ export function MobileAppView({
         )}
       </main>
 
-      {/* Fixed Bottom Thumb-Zone Navigation (4 crisp tabs, safe-area inset) */}
+      {/* Fixed Bottom Thumb-Zone Navigation (5 crisp tabs, safe-area inset) */}
       <nav
         aria-label="Mobile app navigation"
-        className={`fixed bottom-0 left-0 right-0 z-40 border-t pb-safe backdrop-blur-md grid grid-cols-4 ${
+        className={`fixed bottom-0 left-0 right-0 z-40 border-t pb-safe backdrop-blur-md grid grid-cols-5 ${
           eyeNight
             ? 'bg-[#141B24]/95 border-[#2C394D]'
             : 'bg-[#FAF6EE]/95 border-[#E3DBCC]'
@@ -587,6 +821,7 @@ export function MobileAppView({
           [
             ['home', 'Home', Home],
             ['register', 'Register', CreditCard],
+            ['vault', 'Vault', Award],
             ['alerts', 'Alerts', Bell],
             ['verify', 'Verify', Search],
           ] as const
@@ -606,12 +841,12 @@ export function MobileAppView({
               }`}
             >
               <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.8} />
-              <span className="text-[11px] font-medium leading-none">{label}</span>
+              <span className="text-[10px] font-medium leading-none">{label}</span>
               {key === 'alerts' && unreadCount > 0 && (
                 <span className="sr-only">({unreadCount} unread)</span>
               )}
               {key === 'alerts' && unreadCount > 0 && (
-                <span className="absolute top-1.5 right-[26%] text-[10px] font-mono font-bold text-[#8A611C]">
+                <span className="absolute top-1.5 right-[22%] text-[10px] font-mono font-bold text-[#8A611C]">
                   {unreadCount}
                 </span>
               )}

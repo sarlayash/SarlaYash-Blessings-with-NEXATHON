@@ -65,7 +65,15 @@ export default function App() {
   const [curtainMode, setCurtainMode] = useState<CurtainMode>(() => {
     if (typeof window === 'undefined') return null;
     const hasVerify = Boolean(new URLSearchParams(window.location.search).get('verify'));
-    return hasVerify ? null : 'welcome';
+    if (hasVerify) return null;
+    try {
+      if (window.sessionStorage.getItem('nexathon_curtain_seen') === '1') {
+        return null;
+      }
+    } catch {
+      // Ignore storage access restrictions in private mode
+    }
+    return 'welcome';
   });
   const [farewellName, setFarewellName] = useState<string>('');
 
@@ -260,6 +268,11 @@ export default function App() {
   }, [session]);
 
   const handleWelcomeComplete = useCallback(() => {
+    try {
+      window.sessionStorage.setItem('nexathon_curtain_seen', '1');
+    } catch {
+      // Ignore storage access restrictions
+    }
     setCurtainMode(null);
   }, []);
 
@@ -303,6 +316,8 @@ export default function App() {
       <>
         <MobileAppView
           currentUser={currentUser}
+          session={session}
+          issuedCredentials={issuedCredentials}
           standing={standing}
           istStatus={istStatus}
           editions={editions}
