@@ -1,0 +1,71 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isGoogleAuth() {
+      return isSignedIn()
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isGoogleAuth()
+        && request.auth.token.email.lower() == 'kapilnarula27july@gmail.com';
+    }
+
+    // Participant private profiles & sign-in sessions
+    match /users/{uid} {
+      allow read, write: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);
+
+      match /sessions/{sessionId} {
+        allow read: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);
+        allow create: if isGoogleAuth() && request.auth.uid == uid;
+      }
+    }
+
+    // Registrations (scalable up to 5,000+ per edition)
+    match /registrations/{regId} {
+      allow create: if isGoogleAuth()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email.lower() == request.auth.token.email.lower()
+        && request.resource.data.paymentStatus == 'pending_verification'
+        && request.resource.data.utr is string
+        && request.resource.data.utr.size() >= 6;
+      allow read: if isAdmin() || (isGoogleAuth() && resource.data.uid == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+
+    // Monthly global editions (public read, admin write)
+    match /editions/{editionId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Public announcements & operational bulletins
+    match /announcements/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Prize payout records (strictly admin only)
+    match /payouts/{payoutId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Public QR verification ledger (public read, admin write)
+    match /recognition/{serialId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Full activity & audit log
+    match /audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isGoogleAuth();
+      allow update, delete: if false;
+    }
+  }
+}

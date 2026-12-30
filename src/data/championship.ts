@@ -1,7 +1,6 @@
 import heroHallImg from '../assets/images/hero_nexathon_hall_1798602894164.jpg';
 import goldSealImg from '../assets/images/nexathon_gold_seal_1798602894763.jpg';
 import bannerBackdropImg from '../assets/images/nexathon_championship_banner_1798602895367.jpg';
-import certificatePaperImg from '../assets/images/certificate_crest_bg_1798602894401.jpg';
 
 export const CHAMPIONSHIP_CONFIG = {
   brandTitle: 'NEXATHON',
@@ -11,6 +10,7 @@ export const CHAMPIONSHIP_CONFIG = {
   edition: 'NEXATHON 1.0',
   editionDate: '31 January 2027',
   editionDateIso: '2027-01-31',
+  maxCapacityPerEdition: 5000,
   registrationOpenDay: 1,
   registrationCloseDay: 25,
   registrationCloseLabel: '25 January 2027 · 6:00 PM IST',
@@ -33,9 +33,21 @@ export const CHAMPIONSHIP_CONFIG = {
     heroHall: heroHallImg,
     goldSeal: goldSealImg,
     bannerBackdrop: bannerBackdropImg,
-    certificatePaper: certificatePaperImg,
   },
 } as const;
+
+export const GLOBAL_COUNTRIES: string[] = [
+  'India',
+  'United Arab Emirates',
+  'Singapore',
+  'United Kingdom',
+  'United States',
+  'Canada',
+  'Australia',
+  'Germany',
+  'Netherlands',
+  'Other Global Region',
+];
 
 export interface ChampionshipTrack {
   id: string;
@@ -184,7 +196,7 @@ export const OFFICIAL_BADGES: OfficialBadge[] = [
     id: 'champion',
     title: 'Monthly Champion',
     subtitle: '₹11,000 Grand Laureate',
-    criteria: 'Awarded to Rank 1 of each monthly national edition following integrity verification.',
+    criteria: 'Awarded to Rank 1 of each monthly global edition following integrity verification.',
     accentHex: '#C9A24B',
     surfaceHex: '#0E1726',
     awardNote: '₹11,000 Grant + Certificate + LOR',
@@ -192,7 +204,7 @@ export const OFFICIAL_BADGES: OfficialBadge[] = [
   },
   {
     id: 'finalist',
-    title: 'National Finalist',
+    title: 'Global Finalist',
     subtitle: 'Top Decile Merit Seal',
     criteria: 'Conferred upon contenders finishing inside the top 10% across the 180-minute sitting.',
     accentHex: '#9A6F26',
@@ -219,6 +231,69 @@ export const OFFICIAL_BADGES: OfficialBadge[] = [
     surfaceHex: '#2C2A27',
     awardNote: 'Verified Participation Record',
     monogram: 'V',
+  },
+];
+
+export type PaymentStatus =
+  | 'pending_verification'
+  | 'confirmed'
+  | 'rejected'
+  | 'refunded'
+  | 'flagged';
+
+export interface EditionRecord {
+  id: string;
+  name: string;
+  monthLabel: string;
+  examDate: string;
+  registrationOpenDate: string;
+  registrationCloseDate: string;
+  prizeAmount: number;
+  entryFee: number;
+  maxCapacity: number;
+  status: 'draft' | 'open' | 'locked' | 'closed' | 'completed';
+  themeNote?: string;
+}
+
+export const DEFAULT_EDITIONS: EditionRecord[] = [
+  {
+    id: 'nexathon-2027-01',
+    name: 'NEXATHON 1.0',
+    monthLabel: 'January 2027',
+    examDate: '2027-01-31',
+    registrationOpenDate: '2027-01-01',
+    registrationCloseDate: '2027-01-25',
+    prizeAmount: 11000,
+    entryFee: 199,
+    maxCapacity: 5000,
+    status: 'open',
+    themeNote: 'Inaugural global career-readiness edition',
+  },
+  {
+    id: 'nexathon-2027-02',
+    name: 'NEXATHON 2.0',
+    monthLabel: 'February 2027',
+    examDate: '2027-02-28',
+    registrationOpenDate: '2027-02-01',
+    registrationCloseDate: '2027-02-25',
+    prizeAmount: 11000,
+    entryFee: 199,
+    maxCapacity: 5000,
+    status: 'draft',
+    themeNote: 'Systems depth & applied AI focus',
+  },
+  {
+    id: 'nexathon-2027-03',
+    name: 'NEXATHON 3.0',
+    monthLabel: 'March 2027',
+    examDate: '2027-03-28',
+    registrationOpenDate: '2027-03-01',
+    registrationCloseDate: '2027-03-25',
+    prizeAmount: 11000,
+    entryFee: 199,
+    maxCapacity: 5000,
+    status: 'draft',
+    themeNote: 'Spring global championship cycle',
   },
 ];
 
@@ -292,7 +367,7 @@ export const FAQ_ITEMS: FaqItem[] = [
   },
   {
     question: 'Who is eligible to participate?',
-    answer: 'School students, college and university learners, recent graduates, and independent builders across India may compete individually. Each edition publishes exact eligibility requirements before registration opens.',
+    answer: 'School students, college and university learners, recent graduates, and independent builders globally may compete individually. Each monthly edition supports up to 5,000 verified registrations.',
   },
   {
     question: 'How is the 180-minute championship structured?',
@@ -300,7 +375,7 @@ export const FAQ_ITEMS: FaqItem[] = [
   },
   {
     question: 'How do registration payments and verification work?',
-    answer: 'The registration fee is ₹199 per participant, paid via UPI to 9873152277@PTSBI. Submit your UTR reference number after payment. An administrator manually verifies every transaction before confirming your seat — screenshots alone never auto-confirm entry.',
+    answer: 'The registration fee is ₹199 per participant, paid via UPI to 9873152277@PTSBI. Submit your UTR reference number after signing in with Google. An administrator manually verifies every transaction before confirming your seat — screenshots alone never auto-confirm entry.',
   },
   {
     question: 'When is the registration window open?',
@@ -313,19 +388,19 @@ export const FAQ_ITEMS: FaqItem[] = [
 ];
 
 export const TERMS_POINTS: string[] = [
-  'SarlaYash Blessings with NEXATHON is an individual, virtual, skill-based national championship. Contenders must provide truthful identity and academic records.',
+  'SarlaYash Blessings with NEXATHON is an individual, virtual, skill-based global championship supporting up to 5,000 verified participants per monthly edition.',
   'The monthly registration fee is ₹199 per participant. A seat is confirmed solely after manual verification of the submitted UPI UTR transaction reference.',
   'Each monthly edition awards a ₹11,000 cash grant to the verified Monthly Champion alongside official digital recognition documents.',
   'Registration opens on the 1st calendar day and closes on the 25th at 6:00 PM IST, with a daily maintenance lock between 6:00 PM and 9:00 AM IST.',
   'One verified Google account is permitted per edition. Duplicate, impersonated, automated, or manipulated submissions result in immediate disqualification.',
   'The assessment sitting lasts 180 minutes unless an official edition bulletin states otherwise. Published scoring rubrics and server timestamps govern final rankings.',
   'Plagiarism, collusion, unauthorized assistance, or platform tampering forfeit eligibility, prize claims, and credential validity.',
-  'This document outlines operational competition policy and does not constitute legal advice. Applicable Indian competition, financial, and tax reviews govern paid operations.',
+  'This document outlines operational competition policy and does not constitute legal advice. Applicable competition, financial, and tax reviews govern paid operations.',
 ];
 
 export const PRIVACY_POINTS: string[] = [
-  'We collect strictly the information required to authenticate participants, verify fee payments, conduct the 180-minute sitting, and issue verifiable credentials.',
-  'Google identity details, profile records, UTR numbers, and optional receipt attachments are access-restricted by role and never exposed publicly.',
+  'We collect strictly the information required to authenticate participants via Google, verify fee payments, conduct the 180-minute sitting, and issue verifiable credentials.',
+  'Google identity details, profile records, UTR numbers, and optional receipt metadata are access-restricted by role and never exposed publicly.',
   'Payment screenshots and receipts are never placed in public storage buckets; review access is strictly reserved for authorised administration.',
   'Only approved winner records (recipient name, edition, track, score, date, and credential serial ID) appear on the public verification register.',
   'Participants may request record corrections or deletion where retention is not legally required for audit, payout, or integrity documentation.',
@@ -345,10 +420,10 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
   {
     step: '01 / 06',
     titleEn: 'Welcome to NEXATHON',
-    bodyEn: 'SarlaYash Blessings with NEXATHON is India’s monthly career-readiness championship powered by Kapil, awarding ₹11,000 every month.',
+    bodyEn: 'SarlaYash Blessings with NEXATHON is a monthly global career-readiness championship powered by Kapil, awarding ₹11,000 every month.',
     titleHi: 'NEXATHON में आपका स्वागत है',
-    bodyHi: 'सरलायश ब्लेसिंग्स विथ NEXATHON भारत की मासिक करियर-रेडीनेस चैंपियनशिप है, जिसमें हर महीने ₹11,000 का पुरस्कार दिया जाता है।',
-    image: CHAMPIONSHIP_CONFIG.assets.heroHall,
+    bodyHi: 'सरलायश ब्लेसिंग्स विथ NEXATHON एक मासिक वैश्विक करियर-रेडीनेस चैंपियनशिप है, जिसमें हर महीने ₹11,000 का पुरस्कार दिया जाता है।',
+    image: heroHallImg,
   },
   {
     step: '02 / 06',
@@ -356,7 +431,7 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     bodyEn: 'Choose one of six specialist tracks combining quantitative aptitude, hands-on engineering rigor, and structured communication.',
     titleHi: 'अपना ट्रैक चुनें',
     bodyHi: 'छह विशेषज्ञ ट्रैक्स में से एक चुनें जो एप्टीट्यूड, तकनीकी कौशल और प्रभावी संवाद का मूल्यांकन करते हैं।',
-    image: CHAMPIONSHIP_CONFIG.assets.bannerBackdrop,
+    image: bannerBackdropImg,
   },
   {
     step: '03 / 06',
@@ -364,7 +439,7 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     bodyEn: 'Sign in with Google between the 1st and 25th (9:00 AM–6:00 PM IST), pay ₹199 via UPI, and submit your UTR reference for manual verification.',
     titleHi: 'अपना पंजीकरण सत्यापित करें',
     bodyHi: '1 से 25 तारीख (सुबह 9 से शाम 6 बजे IST) के बीच Google से साइन इन करें, ₹199 का UPI भुगतान करें और UTR दर्ज करें।',
-    image: CHAMPIONSHIP_CONFIG.assets.goldSeal,
+    image: goldSealImg,
   },
   {
     step: '04 / 06',
@@ -372,7 +447,7 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     bodyEn: 'Monitor confirmation status, notifications, and your once-per-month editable profile inside your personal dashboard.',
     titleHi: 'अपनी तैयारी पर नज़र रखें',
     bodyHi: 'अपने डैशबोर्ड में पंजीकरण पुष्टि, सूचनाएँ और मासिक प्रोफ़ाइल विवरण आसानी से देखें।',
-    image: CHAMPIONSHIP_CONFIG.assets.heroHall,
+    image: heroHallImg,
   },
   {
     step: '05 / 06',
@@ -380,15 +455,15 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     bodyEn: 'Complete the three-hour virtual assessment with discipline and integrity. Final rankings follow automated and human review.',
     titleHi: '180 मिनट की परीक्षा',
     bodyHi: 'ईमानदारी और अनुशासन के साथ तीन घंटे की ऑनलाइन चुनौती पूरी करें।',
-    image: CHAMPIONSHIP_CONFIG.assets.bannerBackdrop,
+    image: bannerBackdropImg,
   },
   {
     step: '06 / 06',
     titleEn: 'Permanent Recognition',
     bodyEn: 'Approved champions receive the ₹11,000 monthly prize, official badge pack, QR-verified Certificate of Championship, and signed Letter of Recognition.',
-    titleHi: 'स्थायी राष्ट्रीय सम्मान',
+    titleHi: 'स्थायी वैश्विक सम्मान',
     bodyHi: 'विजेता को ₹11,000 नकद पुरस्कार, आधिकारिक बैज, QR-सत्यापित प्रमाणपत्र और सम्मान पत्र प्राप्त होता है।',
-    image: CHAMPIONSHIP_CONFIG.assets.goldSeal,
+    image: goldSealImg,
   },
 ];
 

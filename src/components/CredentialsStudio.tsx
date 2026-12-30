@@ -21,7 +21,7 @@ import {
   downloadLorPdf,
 } from '../lib/exporters';
 import {
-  isAdminEmail,
+  isVerifiedAdmin,
   lookupRecognitionFromFirebase,
   publishRecognitionToFirebase,
 } from '../lib/firebase';
@@ -80,7 +80,7 @@ export function CredentialsStudio({
   );
   const [verifySearched, setVerifySearched] = useState<boolean>(!initialVerifyId);
 
-  const isAdmin = isAdminEmail(currentUser?.email);
+  const isAdmin = isVerifiedAdmin(currentUser);
 
   const runVerificationLookup = async (idToCheck: string) => {
     const cleanId = idToCheck.trim();

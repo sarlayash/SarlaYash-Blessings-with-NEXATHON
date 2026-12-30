@@ -62,7 +62,7 @@ export function HeroSection({
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#5E5850] pt-1">
                 <span>Aptitude to Algorithms</span>
                 <span aria-hidden="true">·</span>
-                <span>180-Minute Virtual Sitting</span>
+                <span>Up to 5,000 Monthly Contenders</span>
                 <span aria-hidden="true">·</span>
                 <button
                   type="button"

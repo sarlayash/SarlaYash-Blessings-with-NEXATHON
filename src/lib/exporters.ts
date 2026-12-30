@@ -209,9 +209,14 @@ export async function renderCertificateCanvas(record: CredentialRecord): Promise
   ctx.font = '400 32px "Plus Jakarta Sans", sans-serif';
   ctx.fillText('This certifies with highest distinction that', width / 2, 566);
 
-  // Recipient Name
+  // Recipient Name (auto-fit width so long names never overflow margins)
   ctx.fillStyle = '#0E1726';
-  ctx.font = '600 italic 114px "Cormorant Garamond", Georgia, serif';
+  let nameFontSize = 114;
+  ctx.font = `600 italic ${nameFontSize}px "Cormorant Garamond", Georgia, serif`;
+  while (ctx.measureText(record.name).width > 1650 && nameFontSize > 56) {
+    nameFontSize -= 4;
+    ctx.font = `600 italic ${nameFontSize}px "Cormorant Garamond", Georgia, serif`;
+  }
   ctx.fillText(record.name, width / 2, 696);
 
   // Underline beneath recipient name

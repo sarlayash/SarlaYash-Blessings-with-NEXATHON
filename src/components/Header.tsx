@@ -3,8 +3,11 @@ import { Menu, X } from 'lucide-react';
 
 interface HeaderProps {
   isSignedIn: boolean;
+  isAdmin: boolean;
+  adminViewActive: boolean;
   onNavigate: (sectionId: string) => void;
   onAuthAction: () => void;
+  onOpenAdmin: () => void;
 }
 
 const NAV_LINKS = [
@@ -15,12 +18,44 @@ const NAV_LINKS = [
   { id: 'guidelines', label: 'Guidelines' },
 ];
 
-export function Header({ isSignedIn, onNavigate, onAuthAction }: HeaderProps) {
+export function Header({
+  isSignedIn,
+  isAdmin,
+  adminViewActive,
+  onNavigate,
+  onAuthAction,
+  onOpenAdmin,
+}: HeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const handleLink = (id: string) => {
     setMobileOpen(false);
     onNavigate(id);
+  };
+
+  const primaryLabel = isAdmin
+    ? adminViewActive
+      ? 'Public Site'
+      : 'Admin Console'
+    : isSignedIn
+    ? 'My Portal'
+    : 'Sign in with Google';
+
+  const handlePrimaryClick = () => {
+    setMobileOpen(false);
+    if (isAdmin) {
+      if (adminViewActive) {
+        onNavigate('top');
+      } else {
+        onOpenAdmin();
+      }
+      return;
+    }
+    if (isSignedIn) {
+      handleLink('register');
+    } else {
+      onAuthAction();
+    }
   };
 
   return (
@@ -59,10 +94,10 @@ export function Header({ isSignedIn, onNavigate, onAuthAction }: HeaderProps) {
         <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
-            onClick={() => (isSignedIn ? handleLink('register') : onAuthAction())}
+            onClick={handlePrimaryClick}
             className="hidden sm:inline-flex items-center justify-center px-5 py-2 text-xs font-semibold tracking-[0.04em] bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-sm"
           >
-            {isSignedIn ? 'My Portal' : 'Sign in with Google'}
+            {primaryLabel}
           </button>
           <button
             type="button"
@@ -91,17 +126,10 @@ export function Header({ isSignedIn, onNavigate, onAuthAction }: HeaderProps) {
           ))}
           <button
             type="button"
-            onClick={() => {
-              setMobileOpen(false);
-              if (isSignedIn) {
-                handleLink('register');
-              } else {
-                onAuthAction();
-              }
-            }}
+            onClick={handlePrimaryClick}
             className="mt-2 w-full py-3 text-sm font-semibold bg-[#0E1726] text-[#FAF8F4] rounded-sm cursor-pointer"
           >
-            {isSignedIn ? 'My Portal' : 'Sign in with Google'}
+            {primaryLabel}
           </button>
         </div>
       )}

@@ -4,27 +4,35 @@ import { Check, Copy, Lock, LogOut } from 'lucide-react';
 import {
   CHAMPIONSHIP_CONFIG,
   CHAMPIONSHIP_TRACKS,
+  GLOBAL_COUNTRIES,
+  type EditionRecord,
   type ISTStatus,
 } from '../data/championship';
 import {
+  fetchAnnouncements,
+  fetchUserRegistrations,
   firebaseProjectId,
-  isAdminEmail,
+  isVerifiedAdmin,
   loadProfileFromFirebase,
   saveProfileToFirebase,
   signOutAccount,
   submitRegistrationToFirebase,
+  type AnnouncementRecord,
   type ProfileData,
+  type RegistrationRecord,
 } from '../lib/firebase';
 
 interface RegistrationPortalProps {
   currentUser: User | null;
   istStatus: ISTStatus;
+  editions: EditionRecord[];
   authNotice: string;
   authBusy: boolean;
   onGoogleSignIn: () => Promise<void>;
+  onOpenAdminDashboard: () => void;
 }
 
-type PortalTab = 'register' | 'profile' | 'operations';
+type PortalTab = 'register' | 'submissions' | 'profile';
 
 function sameCalendarMonth(ts?: number): boolean {
   if (!ts) return false;
@@ -47,32 +55,50 @@ function GoogleMark() {
 export function RegistrationPortal({
   currentUser,
   istStatus,
+  editions,
   authNotice,
   authBusy,
   onGoogleSignIn,
+  onOpenAdminDashboard,
 }: RegistrationPortalProps) {
   const [activeTab, setActiveTab] = useState<PortalTab>('register');
   const [localNotice, setLocalNotice] = useState<string>('');
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const [qrFailed, setQrFailed] = useState(false);
+
+  const openEditions = editions.filter((ed) => ed.status === 'open');
+  const availableEditions = openEditions.length > 0 ? openEditions : editions;
 
   // Registration form state
+  const [selectedEditionId, setSelectedEditionId] = useState<string>(
+    availableEditions[0]?.id ?? 'nexathon-2027-01'
+  );
   const [fullName, setFullName] = useState('');
   const [mobile, setMobile] = useState('');
+  const [country, setCountry] = useState('India');
+  const [institution, setInstitution] = useState('');
   const [track, setTrack] = useState(CHAMPIONSHIP_TRACKS[0].name);
   const [educationLevel, setEducationLevel] = useState('College / University');
   const [utr, setUtr] = useState('');
   const [receiptFileName, setReceiptFileName] = useState('');
+  const [receiptSizeBytes, setReceiptSizeBytes] = useState<number | undefined>(undefined);
   const [acceptedRules, setAcceptedRules] = useState(false);
   const [regMessage, setRegMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(
     null
   );
   const [regBusy, setRegBusy] = useState(false);
 
+  // Participant data
+  const [myRegistrations, setMyRegistrations] = useState<RegistrationRecord[]>([]);
+  const [announcements, setAnnouncements] = useState<AnnouncementRecord[]>([]);
+
   // Profile state
   const [profile, setProfile] = useState<ProfileData>({
     name: '',
     awardName: '',
     mobile: '',
+    country: 'India',
+    institution: '',
     linkedin: '',
     github: '',
     upi: '',
@@ -80,13 +106,22 @@ export function RegistrationPortal({
   const [profileNotice, setProfileNotice] = useState<string>('');
   const [profileBusy, setProfileBusy] = useState(false);
 
-  const isAdmin = isAdminEmail(currentUser?.email);
+  const isAdmin = isVerifiedAdmin(currentUser);
   const displayNotice = localNotice || authNotice;
+  const activeEdition =
+    availableEditions.find((ed) => ed.id === selectedEditionId) ?? availableEditions[0];
 
   useEffect(() => {
-    if (!currentUser) return;
+    void fetchAnnouncements().then(setAnnouncements);
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setMyRegistrations([]);
+      return;
+    }
     setFullName((prev) => prev || currentUser.displayName || '');
-    loadProfileFromFirebase(currentUser.uid).then((loaded) => {
+    void loadProfileFromFirebase(currentUser.uid).then((loaded) => {
       if (loaded) {
         setProfile(loaded);
       } else {
@@ -97,6 +132,7 @@ export function RegistrationPortal({
         }));
       }
     });
+    void fetchUserRegistrations(currentUser.uid).then(setMyRegistrations);
   }, [currentUser]);
 
   const handleSignOut = async () => {
@@ -113,6 +149,25 @@ export function RegistrationPortal({
     } catch {
       setCopiedUpi(false);
     }
+  };
+
+  const handleReceiptChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) {
+      setReceiptFileName('');
+      setReceiptSizeBytes(undefined);
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setRegMessage({
+        type: 'error',
+        text: 'Receipt image must be 2 MB or smaller.',
+      });
+      e.target.value = '';
+      return;
+    }
+    setReceiptFileName(file.name);
+    setReceiptSizeBytes(file.size);
   };
 
   const handleRegistrationSubmit = async (e: React.FormEvent) => {
@@ -135,6 +190,15 @@ export function RegistrationPortal({
       return;
     }
 
+    const digitsOnly = mobile.replace(/\D/g, '');
+    if (digitsOnly.length < 8) {
+      setRegMessage({
+        type: 'error',
+        text: 'Enter a valid mobile number including country code.',
+      });
+      return;
+    }
+
     if (utr.trim().length < 6) {
       setRegMessage({
         type: 'error',
@@ -148,12 +212,16 @@ export function RegistrationPortal({
       const payload = {
         fullName: fullName.trim(),
         mobile: mobile.trim(),
+        country,
+        institution: institution.trim(),
         track,
         educationLevel,
-        utr: utr.trim(),
+        utr: utr.trim().toUpperCase(),
         receiptFileName: receiptFileName || undefined,
-        edition: CHAMPIONSHIP_CONFIG.edition,
-        fee: CHAMPIONSHIP_CONFIG.registrationFee,
+        receiptSizeBytes,
+        editionId: activeEdition?.id ?? 'nexathon-2027-01',
+        edition: activeEdition?.name ?? CHAMPIONSHIP_CONFIG.edition,
+        fee: activeEdition?.entryFee ?? CHAMPIONSHIP_CONFIG.registrationFee,
         email: currentUser.email ?? '',
       };
 
@@ -163,9 +231,10 @@ export function RegistrationPortal({
       } else {
         setRegMessage({
           type: 'ok',
-          text: `Registration recorded for ${currentUser.email} (Record ID: ${res.key ?? 'pending'} · UTR: ${payload.utr}). Seat confirmation follows manual admin verification.`,
+          text: `Registration recorded for ${payload.edition} (Record ID: ${res.key ?? 'pending'} · UTR: ${payload.utr}). Seat confirmation follows manual admin verification.`,
         });
         setUtr('');
+        void fetchUserRegistrations(currentUser.uid).then(setMyRegistrations);
       }
     } finally {
       setRegBusy(false);
@@ -197,7 +266,7 @@ export function RegistrationPortal({
       setProfileNotice('GitHub URL must start with https:// and belong to github.com.');
       return;
     }
-    if (sameCalendarMonth(profile.updatedAt)) {
+    if (!isAdmin && sameCalendarMonth(profile.updatedAt)) {
       setProfileNotice('Profile records are editable once per calendar month.');
       return;
     }
@@ -215,7 +284,7 @@ export function RegistrationPortal({
         setProfileNotice('Profile saved securely to your verified Google account.');
       } else {
         setProfileNotice(
-          'Could not save profile to Firestore. Confirm Firestore rules permit user writes.'
+          'Could not save profile to Firestore. Confirm firestore.rules are deployed.'
         );
       }
     } finally {
@@ -229,48 +298,48 @@ export function RegistrationPortal({
       className="scroll-mt-16 bg-[#FFFFFF] border-b border-[#E5DFD5] py-20 lg:py-24"
     >
       <div className="max-w-7xl mx-auto px-5 sm:px-8 space-y-10">
-        {/* Section Heading + Google-Only Auth Control */}
+        {/* Heading + Google-Only Auth Control */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 border-b border-[#E5DFD5] pb-8">
           <div className="space-y-2 max-w-2xl">
             <p className="text-xs font-medium tracking-[0.14em] text-[#8A611C]">
-              Google-Authenticated Registration
+              Google-Authenticated Global Entry
             </p>
             <h2 className="font-serif text-3xl sm:text-5xl font-semibold text-[#0E1726] leading-tight">
-              Secure your place in {CHAMPIONSHIP_CONFIG.edition}.
+              Secure your place in {activeEdition?.name ?? CHAMPIONSHIP_CONFIG.edition}.
             </h2>
             <p className="text-[15px] text-[#5E5850]">
-              Only verified Google accounts are permitted to sign up, submit registrations,
-              and compete for the {CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted} monthly prize.
+              Supports up to {CHAMPIONSHIP_CONFIG.maxCapacityPerEdition.toLocaleString()}{' '}
+              verified participants per monthly edition. Only Google accounts are permitted.
             </p>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
             {currentUser ? (
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="text-right">
-                  <p className="text-xs font-semibold text-[#0E1726]">
-                    {currentUser.displayName ?? 'Verified Participant'}
-                  </p>
-                  <p className="text-[11px] font-mono text-[#5E5850]">
-                    {currentUser.email}
-                    {isAdmin ? ' · Admin' : ''}
-                  </p>
-                </div>
+              <>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={onOpenAdminDashboard}
+                    className="px-4 py-2.5 text-xs font-semibold bg-[#E8CE82] text-[#0E1726] hover:bg-[#F2DD9B] rounded-sm cursor-pointer whitespace-nowrap"
+                  >
+                    Open Admin Dashboard
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold border border-[#0E1726]/25 text-[#0E1726] hover:bg-[#F1EDE5] transition-colors rounded-sm whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border border-[#0E1726]/25 text-[#0E1726] hover:bg-[#F1EDE5] rounded-sm cursor-pointer whitespace-nowrap"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   Sign out
                 </button>
-              </div>
+              </>
             ) : (
               <button
                 type="button"
                 onClick={() => void onGoogleSignIn()}
                 disabled={authBusy}
-                className="inline-flex items-center justify-center gap-2.5 px-5 py-2.5 text-xs font-semibold bg-[#FFFFFF] text-[#0E1726] border border-[#0E1726]/30 hover:border-[#0E1726] hover:bg-[#FAF8F4] transition-colors rounded-sm whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-2.5 px-5 py-2.5 text-xs font-semibold bg-[#FFFFFF] text-[#0E1726] border border-[#0E1726]/30 hover:border-[#0E1726] hover:bg-[#FAF8F4] rounded-sm cursor-pointer whitespace-nowrap disabled:opacity-60"
               >
                 <GoogleMark />
                 {authBusy ? 'Opening Google…' : 'Continue with Google'}
@@ -282,8 +351,20 @@ export function RegistrationPortal({
         {displayNotice && (
           <p className="text-xs leading-relaxed text-[#1E3A5F] bg-[#FAF8F4] border border-[#D8CEBE] px-4 py-3">
             {displayNotice}
-            {currentUser && isAdmin ? ' · Administrator access enabled.' : ''}
           </p>
+        )}
+
+        {/* Live Global Bulletins */}
+        {announcements.length > 0 && (
+          <div className="bg-[#FAF8F4] border border-[#C9A24B]/45 px-5 py-4 space-y-1.5">
+            <p className="text-[11px] font-mono tracking-[0.14em] text-[#8A611C]">
+              OFFICIAL BULLETIN
+            </p>
+            <p className="text-sm font-semibold text-[#0E1726]">{announcements[0].title}</p>
+            <p className="text-xs text-[#5E5850] leading-relaxed">
+              {announcements[0].message}
+            </p>
+          </div>
         )}
 
         {/* Portal Segmented Controls */}
@@ -295,8 +376,8 @@ export function RegistrationPortal({
           {(
             [
               ['register', 'Registration & UPI'],
+              ['submissions', `My Registrations (${myRegistrations.length})`],
               ['profile', 'Participant Profile'],
-              ['operations', isAdmin ? 'Admin Console' : 'Edition Overview'],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -318,7 +399,6 @@ export function RegistrationPortal({
 
         {activeTab === 'register' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Left Payment & Schedule Column */}
             <aside className="lg:col-span-5 space-y-6">
               <div className="bg-[#0E1726] text-[#FAF8F4] p-6 sm:p-8 space-y-5 border border-[#0E1726]">
                 <div className="flex items-start justify-between gap-4 border-b border-white/15 pb-4">
@@ -330,8 +410,12 @@ export function RegistrationPortal({
                       {CHAMPIONSHIP_CONFIG.upiId}
                     </p>
                     <p className="text-xs text-[#D9CFC0] mt-1">
-                      Entry fee: {CHAMPIONSHIP_CONFIG.registrationFeeFormatted} · Prize:{' '}
-                      {CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted} / mo
+                      Fee: ₹{activeEdition?.entryFee ?? CHAMPIONSHIP_CONFIG.registrationFee} ·
+                      Prize: ₹
+                      {(
+                        activeEdition?.prizeAmount ?? CHAMPIONSHIP_CONFIG.monthlyPrize
+                      ).toLocaleString('en-IN')}{' '}
+                      / mo
                     </p>
                   </div>
                   <button
@@ -352,25 +436,30 @@ export function RegistrationPortal({
                 </div>
 
                 <div className="flex flex-col sm:flex-row items-center gap-5">
-                  <div className="w-36 h-36 bg-white p-1.5 border border-[#E8CE82]/40 shrink-0">
-                    <img
-                      src={CHAMPIONSHIP_CONFIG.upiQrPath}
-                      alt={`UPI QR code for ${CHAMPIONSHIP_CONFIG.upiId}`}
-                      className="w-full h-full object-contain"
-                    />
+                  <div className="w-36 h-36 bg-white p-1.5 border border-[#E8CE82]/40 shrink-0 flex items-center justify-center">
+                    {!qrFailed ? (
+                      <img
+                        src={CHAMPIONSHIP_CONFIG.upiQrPath}
+                        alt={`UPI QR code for ${CHAMPIONSHIP_CONFIG.upiId}`}
+                        onError={() => setQrFailed(true)}
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <p className="text-[10px] font-mono text-[#0E1726] text-center p-2">
+                        Pay directly to {CHAMPIONSHIP_CONFIG.upiId}
+                      </p>
+                    )}
                   </div>
                   <p className="text-xs leading-relaxed text-[#D9CFC0]">
                     Scan using any UPI application to remit{' '}
                     <strong className="text-white">
-                      {CHAMPIONSHIP_CONFIG.registrationFeeFormatted}
+                      ₹{activeEdition?.entryFee ?? CHAMPIONSHIP_CONFIG.registrationFee}
                     </strong>
-                    , then record your 12-digit UTR reference number after signing in with
-                    Google.
+                    , then record your UTR transaction reference after signing in with Google.
                   </p>
                 </div>
               </div>
 
-              {/* IST Schedule Rules */}
               <div className="bg-[#FAF8F4] border border-[#E5DFD5] p-6 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-semibold text-[#0E1726]">Registration Schedule</p>
@@ -392,48 +481,44 @@ export function RegistrationPortal({
                     </dd>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <dt>Maintenance Lock</dt>
-                    <dd className="text-[#141311] font-medium text-right">
-                      {CHAMPIONSHIP_CONFIG.scheduleSummary.maintenanceLock}
+                    <dt>Capacity</dt>
+                    <dd className="text-[#141311] font-mono font-medium text-right tabular-nums">
+                      {(activeEdition?.maxCapacity ?? 5000).toLocaleString()} seats
                     </dd>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <dt>Payment Reminders</dt>
+                    <dt>Maintenance Lock</dt>
                     <dd className="text-[#141311] font-medium text-right">
-                      {CHAMPIONSHIP_CONFIG.scheduleSummary.reminders}
+                      {CHAMPIONSHIP_CONFIG.scheduleSummary.maintenanceLock}
                     </dd>
                   </div>
                 </dl>
               </div>
             </aside>
 
-            {/* Right Entry Form — Strictly gated to Google Sign-In */}
             {!currentUser ? (
-              <div className="lg:col-span-7 bg-[#FAF8F4] border border-[#E5DFD5] p-8 sm:p-12 flex flex-col items-start justify-center space-y-6 min-h-[380px]">
+              <div className="lg:col-span-7 bg-[#FAF8F4] border border-[#E5DFD5] p-8 sm:p-12 flex flex-col items-start justify-center space-y-6 min-h-[420px]">
                 <Lock className="w-6 h-6 text-[#8A611C]" />
                 <div className="space-y-2 max-w-lg">
                   <h3 className="font-serif text-3xl font-semibold text-[#0E1726]">
                     Google Sign-Up Required
                   </h3>
                   <p className="text-sm leading-relaxed text-[#5E5850]">
-                    To guarantee one-person, one-entry integrity, registration is strictly
-                    restricted to verified Google accounts. No password sign-up or guest
-                    registration is permitted.
+                    To protect one-person, one-entry integrity across up to 5,000 monthly
+                    contenders, registration is strictly restricted to verified Google accounts.
                   </p>
                 </div>
-
                 <button
                   type="button"
                   onClick={() => void onGoogleSignIn()}
                   disabled={authBusy}
-                  className="inline-flex items-center justify-center gap-3 px-6 py-3.5 text-sm font-semibold bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] transition-colors rounded-sm cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center gap-3 px-6 py-3.5 text-sm font-semibold bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] transition-colors rounded-sm cursor-pointer disabled:opacity-60"
                 >
                   <GoogleMark />
                   {authBusy ? 'Connecting to Google…' : 'Sign up / Sign in with Google'}
                 </button>
-
                 <p className="text-xs font-mono text-[#5E5850]">
-                  Authenticated via Firebase project: {firebaseProjectId}
+                  Firebase Project: {firebaseProjectId}
                 </p>
               </div>
             ) : (
@@ -442,10 +527,31 @@ export function RegistrationPortal({
                 className="lg:col-span-7 bg-[#FAF8F4] border border-[#E5DFD5] p-6 sm:p-8 space-y-5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#E5DFD5] text-xs">
-                  <span className="text-[#5E5850]">Signed in with Google as</span>
+                  <span className="text-[#5E5850]">Verified Google account</span>
                   <span className="font-mono font-medium text-[#0E1726]">
                     {currentUser.email}
                   </span>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reg-edition"
+                    className="block text-xs font-semibold text-[#141311] mb-1.5"
+                  >
+                    Championship Edition
+                  </label>
+                  <select
+                    id="reg-edition"
+                    value={selectedEditionId}
+                    onChange={(e) => setSelectedEditionId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] text-[#0E1726] rounded-sm"
+                  >
+                    {availableEditions.map((ed) => (
+                      <option key={ed.id} value={ed.id}>
+                        {ed.name} · {ed.monthLabel} (Exam {ed.examDate})
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -463,8 +569,7 @@ export function RegistrationPortal({
                       maxLength={80}
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Your legal full name"
-                      className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] text-[#0E1726] rounded-sm"
+                      className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
                     />
                   </div>
                   <div>
@@ -472,17 +577,57 @@ export function RegistrationPortal({
                       htmlFor="reg-mobile"
                       className="block text-xs font-semibold text-[#141311] mb-1.5"
                     >
-                      Mobile number
+                      Mobile / WhatsApp number
                     </label>
                     <input
                       id="reg-mobile"
                       type="tel"
                       required
-                      maxLength={15}
+                      maxLength={16}
                       value={mobile}
                       onChange={(e) => setMobile(e.target.value)}
                       placeholder="+91 9876543210"
-                      className="w-full px-3.5 py-2.5 text-sm font-mono bg-[#FFFFFF] border border-[#D8CEBE] text-[#0E1726] rounded-sm"
+                      className="w-full px-3.5 py-2.5 text-sm font-mono bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="reg-country"
+                      className="block text-xs font-semibold text-[#141311] mb-1.5"
+                    >
+                      Country / Region
+                    </label>
+                    <select
+                      id="reg-country"
+                      value={country}
+                      onChange={(e) => setCountry(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
+                    >
+                      {GLOBAL_COUNTRIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="reg-institution"
+                      className="block text-xs font-semibold text-[#141311] mb-1.5"
+                    >
+                      University / Organization
+                    </label>
+                    <input
+                      id="reg-institution"
+                      type="text"
+                      maxLength={100}
+                      value={institution}
+                      onChange={(e) => setInstitution(e.target.value)}
+                      placeholder="Optional"
+                      className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
                     />
                   </div>
                 </div>
@@ -499,7 +644,7 @@ export function RegistrationPortal({
                       id="reg-track"
                       value={track}
                       onChange={(e) => setTrack(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] text-[#0E1726] rounded-sm"
+                      className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
                     >
                       {CHAMPIONSHIP_TRACKS.map((t) => (
                         <option key={t.id} value={t.name}>
@@ -520,11 +665,12 @@ export function RegistrationPortal({
                       id="reg-edu"
                       value={educationLevel}
                       onChange={(e) => setEducationLevel(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] text-[#0E1726] rounded-sm"
+                      className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
                     >
                       <option value="College / University">College / University</option>
                       <option value="School">School</option>
                       <option value="Graduate">Graduate</option>
+                      <option value="Working Professional">Working Professional</option>
                       <option value="Independent learner">Independent learner</option>
                     </select>
                   </div>
@@ -545,7 +691,7 @@ export function RegistrationPortal({
                       value={utr}
                       onChange={(e) => setUtr(e.target.value)}
                       placeholder="e.g. 701234567890"
-                      className="w-full px-3.5 py-2.5 text-sm font-mono bg-[#FFFFFF] border border-[#D8CEBE] text-[#0E1726] rounded-sm"
+                      className="w-full px-3.5 py-2.5 text-sm font-mono bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
                     />
                   </div>
                   <div>
@@ -553,15 +699,13 @@ export function RegistrationPortal({
                       htmlFor="reg-receipt"
                       className="block text-xs font-semibold text-[#141311] mb-1.5"
                     >
-                      Receipt screenshot (optional)
+                      Receipt image metadata (max 2 MB)
                     </label>
                     <input
                       id="reg-receipt"
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
-                      onChange={(e) =>
-                        setReceiptFileName(e.target.files?.[0]?.name ?? '')
-                      }
+                      onChange={handleReceiptChange}
                       className="w-full text-xs text-[#5E5850] file:mr-3 file:py-2 file:px-3 file:border file:border-[#D8CEBE] file:bg-[#FFFFFF] file:text-xs file:font-semibold file:text-[#0E1726] file:cursor-pointer"
                     />
                   </div>
@@ -612,6 +756,66 @@ export function RegistrationPortal({
           </div>
         )}
 
+        {activeTab === 'submissions' && (
+          <div className="bg-[#FAF8F4] border border-[#E5DFD5] p-6 sm:p-8 space-y-5">
+            {!currentUser ? (
+              <div className="space-y-4">
+                <p className="text-sm text-[#5E5850]">
+                  Sign in with Google to inspect your registration confirmation status and
+                  scores.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void onGoogleSignIn()}
+                  className="inline-flex items-center gap-2.5 px-5 py-2.5 text-xs font-semibold bg-[#0E1726] text-white rounded-sm cursor-pointer"
+                >
+                  <GoogleMark />
+                  Continue with Google
+                </button>
+              </div>
+            ) : myRegistrations.length === 0 ? (
+              <p className="text-sm text-[#5E5850]">
+                No registrations found under {currentUser.email} yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#E5DFD5] text-xs">
+                {myRegistrations.map((reg) => (
+                  <div
+                    key={reg.id}
+                    className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <p className="font-semibold text-[#0E1726]">
+                        {reg.edition} · {reg.track}
+                      </p>
+                      <p className="font-mono text-[#5E5850]">
+                        UTR: {reg.utr} · {reg.country} · Ref {reg.id}
+                      </p>
+                      {reg.adminNote && (
+                        <p className="text-[#1E3A5F]">Note: {reg.adminNote}</p>
+                      )}
+                    </div>
+                    <div className="text-left sm:text-right font-mono">
+                      <p
+                        className={`font-semibold ${
+                          reg.paymentStatus === 'confirmed'
+                            ? 'text-[#1E5631]'
+                            : reg.paymentStatus === 'rejected'
+                            ? 'text-[#8B261D]'
+                            : 'text-[#8A611C]'
+                        }`}
+                      >
+                        {reg.paymentStatus.replace('_', ' ').toUpperCase()}
+                      </p>
+                      <p className="text-[#5E5850] mt-0.5">Score: {reg.score || 'Pending'}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {activeTab === 'profile' &&
           (!currentUser ? (
             <div className="max-w-3xl bg-[#FAF8F4] border border-[#E5DFD5] p-8 sm:p-10 space-y-5">
@@ -620,17 +824,17 @@ export function RegistrationPortal({
                 Sign in with Google to manage your profile
               </h3>
               <p className="text-sm text-[#5E5850]">
-                Participant profiles, certificate name spellings, and prize payout UPI IDs
-                are strictly bound to your verified Google account.
+                Certificate names and prize payout UPI IDs are strictly linked to your Google
+                identity.
               </p>
               <button
                 type="button"
                 onClick={() => void onGoogleSignIn()}
                 disabled={authBusy}
-                className="inline-flex items-center gap-2.5 px-5 py-3 text-xs font-semibold bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] transition-colors rounded-sm cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-2.5 px-5 py-3 text-xs font-semibold bg-[#0E1726] text-white rounded-sm cursor-pointer disabled:opacity-60"
               >
                 <GoogleMark />
-                {authBusy ? 'Opening Google…' : 'Continue with Google'}
+                Continue with Google
               </button>
             </div>
           ) : (
@@ -643,144 +847,68 @@ export function RegistrationPortal({
                   Participant Recognition Record
                 </h3>
                 <p className="text-xs text-[#5E5850] mt-1">
-                  Used for certificates, Letters of Recognition, and approved{' '}
-                  {CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted} prize payouts. Editable once per
-                  calendar month.
+                  Used for certificates, Letters of Recognition, and approved ₹11,000 payouts.
+                  Editable once per calendar month.
                 </p>
               </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[#141311] mb-1.5">
-                    Full name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={profile.name}
-                    onChange={(e) => setProfile({ ...profile, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#141311] mb-1.5">
-                    Name on certificates &amp; LOR
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={profile.awardName}
-                    onChange={(e) => setProfile({ ...profile, awardName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#141311] mb-1.5">
-                    Mobile number
-                  </label>
-                  <input
-                    type="tel"
-                    required
-                    value={profile.mobile}
-                    onChange={(e) => setProfile({ ...profile, mobile: e.target.value })}
-                    placeholder="+91 9876543210"
-                    className="w-full px-3.5 py-2.5 text-sm font-mono bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#141311] mb-1.5">
-                    UPI ID for prize payout
-                  </label>
-                  <input
-                    type="text"
-                    value={profile.upi}
-                    onChange={(e) => setProfile({ ...profile, upi: e.target.value })}
-                    placeholder="name@bank"
-                    className="w-full px-3.5 py-2.5 text-sm font-mono bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#141311] mb-1.5">
-                    LinkedIn profile URL
-                  </label>
-                  <input
-                    type="url"
-                    value={profile.linkedin}
-                    onChange={(e) => setProfile({ ...profile, linkedin: e.target.value })}
-                    placeholder="https://www.linkedin.com/in/your-name"
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#141311] mb-1.5">
-                    GitHub profile URL
-                  </label>
-                  <input
-                    type="url"
-                    value={profile.github}
-                    onChange={(e) => setProfile({ ...profile, github: e.target.value })}
-                    placeholder="https://github.com/username"
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
-                  />
-                </div>
+                <input
+                  required
+                  placeholder="Full name"
+                  value={profile.name}
+                  onChange={(e) => setProfile({ ...profile, name: e.target.value })}
+                  className="px-3.5 py-2.5 text-sm bg-white border border-[#D8CEBE] rounded-sm"
+                />
+                <input
+                  required
+                  placeholder="Name on certificates & LOR"
+                  value={profile.awardName}
+                  onChange={(e) => setProfile({ ...profile, awardName: e.target.value })}
+                  className="px-3.5 py-2.5 text-sm bg-white border border-[#D8CEBE] rounded-sm"
+                />
+                <input
+                  required
+                  type="tel"
+                  placeholder="Mobile (+91...)"
+                  value={profile.mobile}
+                  onChange={(e) => setProfile({ ...profile, mobile: e.target.value })}
+                  className="px-3.5 py-2.5 text-sm font-mono bg-white border border-[#D8CEBE] rounded-sm"
+                />
+                <input
+                  placeholder="UPI ID for prize payout"
+                  value={profile.upi}
+                  onChange={(e) => setProfile({ ...profile, upi: e.target.value })}
+                  className="px-3.5 py-2.5 text-sm font-mono bg-white border border-[#D8CEBE] rounded-sm"
+                />
+                <input
+                  type="url"
+                  placeholder="https://www.linkedin.com/in/..."
+                  value={profile.linkedin}
+                  onChange={(e) => setProfile({ ...profile, linkedin: e.target.value })}
+                  className="px-3.5 py-2.5 text-sm bg-white border border-[#D8CEBE] rounded-sm"
+                />
+                <input
+                  type="url"
+                  placeholder="https://github.com/..."
+                  value={profile.github}
+                  onChange={(e) => setProfile({ ...profile, github: e.target.value })}
+                  className="px-3.5 py-2.5 text-sm bg-white border border-[#D8CEBE] rounded-sm"
+                />
               </div>
-
               <button
                 type="submit"
                 disabled={profileBusy}
-                className="px-6 py-3 text-xs font-semibold bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] transition-colors rounded-sm cursor-pointer disabled:opacity-60"
+                className="px-6 py-3 text-xs font-semibold bg-[#0E1726] text-white rounded-sm cursor-pointer disabled:opacity-60"
               >
                 {profileBusy ? 'Saving…' : 'Save Participant Profile'}
               </button>
-
               {profileNotice && (
-                <p className="text-xs text-[#1E3A5F] bg-[#FFFFFF] border border-[#D8CEBE] p-3">
+                <p className="text-xs text-[#1E3A5F] bg-white border border-[#D8CEBE] p-3">
                   {profileNotice}
                 </p>
               )}
             </form>
           ))}
-
-        {activeTab === 'operations' && (
-          <div className="bg-[#FAF8F4] border border-[#E5DFD5] p-6 sm:p-8 space-y-8">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E5DFD5] pb-5">
-              <div>
-                <h3 className="font-serif text-2xl sm:text-3xl font-semibold text-[#0E1726]">
-                  {isAdmin
-                    ? 'Administrator Operations Ledger'
-                    : 'Edition Lifecycle Overview'}
-                </h3>
-                <p className="text-xs text-[#5E5850] mt-1">
-                  {isAdmin
-                    ? `Signed in via Google as ${currentUser?.email}. Connected to ${firebaseProjectId}.`
-                    : `Five structured milestones from Google sign-up through ${CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted} award disbursement.`}
-                </p>
-              </div>
-              <span className="text-xs font-mono text-[#8A611C]">
-                {CHAMPIONSHIP_CONFIG.edition}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-              {[
-                ['01', 'Sign Up', '1st–25th · Google Auth Only'],
-                ['02', 'Verify', '₹199 UPI UTR manual review'],
-                ['03', 'Compete', '180-minute sitting on 31 Jan 2027'],
-                ['04', 'Evaluate', 'Automated + human integrity review'],
-                ['05', 'Recognise', `${CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted} + Certificate + LOR`],
-              ].map(([idx, title, desc]) => (
-                <div
-                  key={idx}
-                  className="bg-[#FFFFFF] border border-[#E5DFD5] p-5 space-y-2"
-                >
-                  <p className="font-mono text-xs text-[#8A611C] tabular-nums">{idx}.</p>
-                  <p className="font-serif text-xl font-semibold text-[#0E1726]">{title}</p>
-                  <p className="text-xs leading-relaxed text-[#5E5850]">{desc}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
     </section>
   );
