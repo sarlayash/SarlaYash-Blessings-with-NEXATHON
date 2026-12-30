@@ -18,6 +18,7 @@ import {
   type EditionRecord,
   type PaymentStatus,
 } from '../data/championship';
+import firestoreRulesText from '../../firestore.rules?raw';
 import {
   createAnnouncementAdmin,
   deleteAnnouncementAdmin,
@@ -151,7 +152,23 @@ export function AdminDashboard({
   const [auditSearch, setAuditSearch] = useState('');
   const [globalBusy, setGlobalBusy] = useState(false);
   const [ledgerError, setLedgerError] = useState('');
+  const [rulesCopied, setRulesCopied] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const formatSignedInr = (value: number) =>
+    value < 0
+      ? `-₹${Math.abs(value).toLocaleString('en-IN')}`
+      : `₹${value.toLocaleString('en-IN')}`;
+
+  const handleCopyFirestoreRules = async () => {
+    try {
+      await navigator.clipboard.writeText(firestoreRulesText);
+      setRulesCopied(true);
+      window.setTimeout(() => setRulesCopied(false), 2500);
+    } catch {
+      setRulesCopied(false);
+    }
+  };
 
   // Edition creation form
   const [newEdName, setNewEdName] = useState('NEXATHON 4.0');
@@ -630,10 +647,12 @@ export function AdminDashboard({
               className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-contain shrink-0 mt-0.5"
             />
             <div className="space-y-1.5 min-w-0">
-              <p className="text-[11px] font-mono tracking-[0.16em] text-[#E8CE82] break-all">
-                GLOBAL OPERATIONS COMMAND CENTER · {adminUser.email}
+              <p className="text-[11px] font-mono tracking-[0.14em] text-[#E8CE82] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span>GLOBAL OPERATIONS COMMAND CENTER</span>
+                <span aria-hidden="true">·</span>
+                <span className="whitespace-nowrap">{adminUser.email}</span>
               </p>
-              <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-white">
+              <h1 className="font-serif text-2xl sm:text-3xl xl:text-4xl font-semibold text-white leading-tight">
                 NEXATHON Monthly Administration
               </h1>
               <p className="text-xs text-[#D9CFC0]">
@@ -731,9 +750,77 @@ export function AdminDashboard({
         {ledgerError && (
           <div
             role="alert"
-            className="border border-[#C98A82] bg-[#FDF2F0] text-[#7A1E16] px-4 py-3 text-xs leading-relaxed rounded-sm"
+            className="border border-[#C98A82] bg-[#FDF2F0] text-[#7A1E16] p-4 sm:p-5 text-xs leading-relaxed rounded-sm space-y-3"
           >
-            <strong className="font-semibold">Firestore sync warning:</strong> {ledgerError}
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="space-y-1">
+                <p className="font-semibold text-sm text-[#7A1E16]">
+                  Action needed: Publish Firestore Rules in Firebase Console
+                </p>
+                <p className="text-[#7A1E16]/90">{ledgerError}</p>
+                <p className="text-[#5E5850]">
+                  1. Click <strong>Copy firestore.rules</strong> below. 2. Open Firebase Console Rules for{' '}
+                  <span className="font-mono text-[#0E1726]">digital-empowerment-bootcamp</span>. 3. Replace existing rules, click <strong>Publish</strong>, then click <strong>Retry Sync</strong>.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyFirestoreRules()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#0E1726] text-white hover:bg-[#1E3A5F] rounded-sm cursor-pointer whitespace-nowrap"
+                >
+                  {rulesCopied ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#E8CE82]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {rulesCopied ? 'Copied Rules!' : 'Copy firestore.rules'}
+                </button>
+                <a
+                  href="https://console.firebase.google.com/project/digital-empowerment-bootcamp/firestore/rules"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-[#7A1E16]/35 bg-white text-[#7A1E16] hover:bg-[#F8E6E3] rounded-sm whitespace-nowrap"
+                >
+                  Open Firebase Rules
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void loadAll();
+                    void loadRegistrationsFirstPage();
+                  }}
+                  disabled={globalBusy}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-[#0E1726]/25 bg-white text-[#0E1726] hover:bg-[#F1EDE5] rounded-sm cursor-pointer whitespace-nowrap disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${globalBusy ? 'animate-spin' : ''}`} />
+                  Retry Sync
+                </button>
+              </div>
+            </div>
+
+            <details className="pt-1 border-t border-[#C98A82]/40">
+              <summary className="cursor-pointer font-medium text-[#0E1726] select-none">
+                View exact firestore.rules text &amp; indexes link
+              </summary>
+              <div className="mt-2 space-y-2">
+                <p className="text-[11px] text-[#5E5850]">
+                  Composite indexes console:{' '}
+                  <a
+                    href="https://console.firebase.google.com/project/digital-empowerment-bootcamp/firestore/indexes"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline text-[#0E1726]"
+                  >
+                    Open Firestore Indexes
+                  </a>
+                </p>
+                <pre className="max-h-64 overflow-auto bg-[#0E1726] text-[#F1EDE5] p-3 text-[11px] font-mono rounded-sm whitespace-pre">
+                  {firestoreRulesText}
+                </pre>
+              </div>
+            </details>
           </div>
         )}
         {/* Top 4 Server-Aggregated KPIs */}
@@ -777,7 +864,7 @@ export function AdminDashboard({
             </p>
             <p className="text-xs text-[#5E5850]">
               Net after ₹11,000 prize:{' '}
-              ₹{(stats.grossConfirmedRevenue - CHAMPIONSHIP_CONFIG.monthlyPrize).toLocaleString('en-IN')}
+              {formatSignedInr(stats.grossConfirmedRevenue - CHAMPIONSHIP_CONFIG.monthlyPrize)}
             </p>
           </div>
         </div>
