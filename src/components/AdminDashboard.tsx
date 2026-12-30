@@ -39,10 +39,22 @@ import {
   type PayoutRecord,
   type RegistrationRecord,
 } from '../lib/firebase';
+import {
+  ADMIN_CHANNEL,
+  fetchLearnerStandingsAdmin,
+  formatCountdown,
+  run24hBlockSweepAdmin,
+  sendAdHocNotification,
+  setLearnerBlockedAdmin,
+  type InAppNotification,
+  type LearnerStanding,
+} from '../lib/lifecycle';
+import { NotificationsCenter } from './NotificationsCenter';
 
 type AdminTab =
   | 'overview'
   | 'registrations'
+  | 'learners'
   | 'editions'
   | 'credentials'
   | 'payouts'
@@ -51,6 +63,12 @@ type AdminTab =
 
 interface AdminDashboardProps {
   adminUser: User;
+  notifications: InAppNotification[];
+  testBusy: boolean;
+  onMarkRead: (id: string) => void;
+  onMarkAllRead: () => void;
+  onSendTestNotification: () => void;
+  onNotificationCreated: (notif: InAppNotification) => void;
   onOpenPublicSite: () => void;
   onOpenCredentialStudio: () => void;
   onEditionsChanged: (editions: EditionRecord[]) => void;
@@ -82,6 +100,12 @@ function formatDateTime(ms: number): string {
 
 export function AdminDashboard({
   adminUser,
+  notifications,
+  testBusy,
+  onMarkRead,
+  onMarkAllRead,
+  onSendTestNotification,
+  onNotificationCreated,
   onOpenPublicSite,
   onOpenCredentialStudio,
   onEditionsChanged,
@@ -149,17 +173,36 @@ export function AdminDashboard({
   const [payUtr, setPayUtr] = useState('');
   const [payStatus, setPayStatus] = useState<'scheduled' | 'disbursed' | 'held'>('scheduled');
 
+  // 24-hour learners & custom text notification composer
+  const [learners, setLearners] = useState<LearnerStanding[]>([]);
+  const [learnerFilter, setLearnerFilter] = useState<'all' | LearnerStanding['statusLabel']>('all');
+  const [learnerNotice, setLearnerNotice] = useState('');
+  const [sweepBusy, setSweepBusy] = useState(false);
+  const [notifTarget, setNotifTarget] = useState<string>('ADMIN');
+  const [notifTitle, setNotifTitle] = useState('');
+  const [notifBody, setNotifBody] = useState('');
+  const [notifSending, setNotifSending] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (tab !== 'learners') return;
+    const t = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [tab]);
+
   const loadAll = useCallback(async () => {
     setGlobalBusy(true);
     try {
-      const [edList, statsRes, credList, payList, annList, logs] = await Promise.all([
-        fetchEditions(),
-        fetchAdminAggregatedStats(selectedEditionId),
-        fetchAllRecognitionsAdmin(),
-        fetchPayouts(),
-        fetchAnnouncements(),
-        fetchAuditLogsAdmin(150),
-      ]);
+      const [edList, statsRes, credList, payList, annList, logs, learnerList] =
+        await Promise.all([
+          fetchEditions(),
+          fetchAdminAggregatedStats(selectedEditionId),
+          fetchAllRecognitionsAdmin(),
+          fetchPayouts(),
+          fetchAnnouncements(),
+          fetchAuditLogsAdmin(150),
+          fetchLearnerStandingsAdmin(),
+        ]);
       setEditions(edList);
       onEditionsChanged(edList);
       setStats(statsRes);
@@ -167,6 +210,7 @@ export function AdminDashboard({
       setPayouts(payList);
       setAnnouncements(annList);
       setAuditLogs(logs);
+      setLearners(learnerList);
     } finally {
       setGlobalBusy(false);
     }
@@ -454,6 +498,117 @@ export function AdminDashboard({
     });
   };
 
+  const unreadAlerts = notifications.filter((n) => !n.read).length;
+
+  const filteredLearners = useMemo(() => {
+    if (learnerFilter === 'all') return learners;
+    return learners.filter((l) => l.statusLabel === learnerFilter);
+  }, [learners, learnerFilter]);
+
+  const handleRun24hSweep = async () => {
+    setSweepBusy(true);
+    setLearnerNotice('');
+    try {
+      const count = await run24hBlockSweepAdmin(adminUser);
+      setLearnerNotice(
+        count > 0
+          ? `Auto-block sweep permanently blocked ${count} overdue unpaid account(s) and sent in-app alerts.`
+          : 'No overdue unpaid learner accounts exceeded the 24-hour window.'
+      );
+      const updated = await fetchLearnerStandingsAdmin();
+      setLearners(updated);
+    } finally {
+      setSweepBusy(false);
+    }
+  };
+
+  const handleToggleLearnerBlock = async (learner: LearnerStanding) => {
+    const nextBlocked = !learner.blocked;
+    const reason = nextBlocked
+      ? 'Manually blocked by administrator (unpaid / policy violation).'
+      : 'Reinstated by administrator.';
+    const ok = await setLearnerBlockedAdmin(
+      adminUser,
+      learner.uid,
+      learner.email,
+      nextBlocked,
+      reason
+    );
+    if (ok) {
+      setLearners((prev) =>
+        prev.map((item) =>
+          item.uid === learner.uid
+            ? {
+                ...item,
+                blocked: nextBlocked,
+                blockedReason: nextBlocked ? reason : '',
+                statusLabel: nextBlocked
+                  ? 'blocked'
+                  : item.paymentConfirmed
+                  ? 'confirmed'
+                  : item.hasSubmittedPayment
+                  ? 'pending_review'
+                  : 'unpaid_active',
+              }
+            : item
+        )
+      );
+      setLearnerNotice(
+        `${nextBlocked ? 'Blocked' : 'Reinstated'} ${learner.email} and dispatched an in-app notification.`
+      );
+    } else {
+      setLearnerNotice('Action failed. Confirm updated firestore.rules are deployed.');
+    }
+  };
+
+  const handleSendCustomNotification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!notifTitle.trim() || !notifBody.trim()) return;
+    setNotifSending(true);
+    setLearnerNotice('');
+    try {
+      if (notifTarget === 'ALL_LEARNERS') {
+        const targets = learners.filter((l) => !l.isExemptAdmin);
+        for (const l of targets) {
+          await sendAdHocNotification({
+            recipientUid: l.uid,
+            recipientEmail: l.email,
+            kind: 'broadcast',
+            title: notifTitle.trim(),
+            body: notifBody.trim(),
+            smsPreview: true,
+          });
+        }
+        setLearnerNotice(`Sent in-app text alert to ${targets.length} learner account(s).`);
+      } else {
+        const selectedLearner = learners.find((l) => l.uid === notifTarget);
+        const created = await sendAdHocNotification({
+          recipientUid: notifTarget,
+          recipientEmail:
+            notifTarget === ADMIN_CHANNEL
+              ? CHAMPIONSHIP_CONFIG.adminEmail
+              : selectedLearner?.email,
+          kind: notifTarget === ADMIN_CHANNEL ? 'admin_alert' : 'broadcast',
+          title: notifTitle.trim(),
+          body: notifBody.trim(),
+          smsPreview: true,
+        });
+        if (notifTarget === ADMIN_CHANNEL) {
+          onNotificationCreated(created);
+        }
+        setLearnerNotice(
+          notifTarget === ADMIN_CHANNEL
+            ? 'Delivered alert directly to the Admin Inbox.'
+            : `Sent in-app text alert to ${selectedLearner?.email ?? notifTarget}.`
+        );
+      }
+      setNotifTitle('');
+      setNotifBody('');
+    } finally {
+      setNotifSending(false);
+    }
+  };
+
   return (
     <section
       id="admin-dashboard"
@@ -522,6 +677,7 @@ export function AdminDashboard({
               [
                 ['overview', 'Overview'],
                 ['registrations', `Registrations (${stats.total.toLocaleString()})`],
+                ['learners', `24h Learners & Alerts${unreadAlerts ? ` (${unreadAlerts})` : ''}`],
                 ['editions', `Editions (${editions.length})`],
                 ['credentials', `Credentials (${credentials.length})`],
                 ['payouts', 'Prize Payouts'],
@@ -1087,6 +1243,225 @@ export function AdminDashboard({
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* TAB 2B: 24-HOUR LEARNERS, AUTO-BLOCK SWEEP & ALERTS */}
+        {tab === 'learners' && (
+          <div className="space-y-8">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+              {/* Left: Admin Alert Inbox with live Test Notification */}
+              <div className="lg:col-span-7">
+                <NotificationsCenter
+                  notifications={notifications}
+                  isAdmin
+                  onMarkRead={onMarkRead}
+                  onMarkAllRead={onMarkAllRead}
+                  onSendTest={onSendTestNotification}
+                  testBusy={testBusy}
+                />
+              </div>
+
+              {/* Right: Send Custom Text Notification Composer */}
+              <form
+                onSubmit={handleSendCustomNotification}
+                className="lg:col-span-5 bg-[#FFFFFF] border border-[#E5DFD5] p-6 space-y-4"
+              >
+                <div className="border-b border-[#E5DFD5] pb-3">
+                  <h2 className="font-serif text-2xl font-semibold text-[#0E1726]">
+                    Send In-App Text Alert
+                  </h2>
+                  <p className="text-xs text-[#5E5850] mt-1">
+                    Dispatch instant in-app reminders or test alerts to Admin, one learner,
+                    or all signed-up learners.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Recipient</label>
+                  <select
+                    value={notifTarget}
+                    onChange={(e) => setNotifTarget(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-[#FAF8F4] border border-[#D8CEBE] rounded-sm"
+                  >
+                    <option value="ADMIN">Admin Inbox ({adminUser.email})</option>
+                    <option value="ALL_LEARNERS">
+                      All Learners ({learners.filter((l) => !l.isExemptAdmin).length})
+                    </option>
+                    {learners
+                      .filter((l) => !l.isExemptAdmin)
+                      .map((l) => (
+                        <option key={l.uid} value={l.uid}>
+                          {l.displayName} ({l.email})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Headline</label>
+                  <input
+                    required
+                    value={notifTitle}
+                    onChange={(e) => setNotifTitle(e.target.value)}
+                    placeholder="e.g. Payment Deadline Reminder"
+                    className="w-full px-3 py-2 text-xs border border-[#D8CEBE] rounded-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Message</label>
+                  <textarea
+                    required
+                    rows={3}
+                    value={notifBody}
+                    onChange={(e) => setNotifBody(e.target.value)}
+                    placeholder="Complete ₹199 UPI payment to 9873152277@PTSBI within 24 hours..."
+                    className="w-full px-3 py-2 text-xs border border-[#D8CEBE] rounded-sm"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={notifSending}
+                  className="w-full py-2.5 text-xs font-semibold bg-[#0E1726] text-white hover:bg-[#1E3A5F] rounded-sm cursor-pointer disabled:opacity-60"
+                >
+                  {notifSending ? 'Sending…' : 'Send Text Notification'}
+                </button>
+              </form>
+            </div>
+
+            {/* 24-Hour Compliance & Auto-Block Ledger */}
+            <div className="bg-[#FFFFFF] border border-[#E5DFD5] p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#E5DFD5] pb-4">
+                <div>
+                  <h2 className="font-serif text-2xl font-semibold text-[#0E1726]">
+                    24-Hour Payment Standing Ledger
+                  </h2>
+                  <p className="text-xs text-[#5E5850]">
+                    Unpaid learners receive automatic 12h, 6h, and 1h reminders and are
+                    permanently blocked after 24 hours of sign-up.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter learners by standing"
+                    value={learnerFilter}
+                    onChange={(e) =>
+                      setLearnerFilter(
+                        e.target.value as 'all' | LearnerStanding['statusLabel']
+                      )
+                    }
+                    className="px-3 py-2 text-xs bg-[#FAF8F4] border border-[#D8CEBE] rounded-sm"
+                  >
+                    <option value="all">All Learners ({learners.length})</option>
+                    <option value="unpaid_active">Unpaid (24h Window Active)</option>
+                    <option value="blocked">Permanently Blocked</option>
+                    <option value="pending_review">Payment Submitted</option>
+                    <option value="confirmed">Confirmed Paid</option>
+                  </select>
+
+                  <button
+                    type="button"
+                    disabled={sweepBusy}
+                    onClick={() => void handleRun24hSweep()}
+                    className="px-4 py-2 text-xs font-semibold bg-[#8B261D] text-white rounded-sm cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    {sweepBusy ? 'Sweeping…' : 'Run 24h Auto-Block Sweep'}
+                  </button>
+                </div>
+              </div>
+
+              {learnerNotice && (
+                <p className="text-xs text-[#1E3A5F] bg-[#FAF8F4] border border-[#D8CEBE] px-4 py-2.5">
+                  {learnerNotice}
+                </p>
+              )}
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#E5DFD5] text-[#5E5850]">
+                      <th className="py-3 pr-4 font-semibold">Learner</th>
+                      <th className="py-3 pr-4 font-semibold">Signed Up (IST)</th>
+                      <th className="py-3 pr-4 font-semibold">24h Deadline</th>
+                      <th className="py-3 pr-4 font-semibold">Standing</th>
+                      <th className="py-3 font-semibold text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5DFD5]">
+                    {filteredLearners.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-[#5E5850]">
+                          No learner records match this standing filter yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredLearners.map((l) => {
+                        const liveRemaining = Math.max(0, l.paymentDeadlineMs - nowTick);
+                        return (
+                          <tr key={l.uid} className="hover:bg-[#FAF8F4]/70">
+                            <td className="py-3.5 pr-4 align-top">
+                              <p className="font-semibold text-[#0E1726]">{l.displayName}</p>
+                              <p className="font-mono text-[#5E5850]">{l.email}</p>
+                            </td>
+                            <td className="py-3.5 pr-4 align-top font-mono tabular-nums text-[#5E5850]">
+                              {formatDateTime(l.signupAtMs)}
+                            </td>
+                            <td className="py-3.5 pr-4 align-top font-mono tabular-nums">
+                              {l.statusLabel === 'unpaid_active' ? (
+                                <span className="text-[#8A611C] font-medium">
+                                  {formatCountdown(liveRemaining)} left
+                                </span>
+                              ) : (
+                                <span className="text-[#5E5850]">
+                                  {formatDateTime(l.paymentDeadlineMs)}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3.5 pr-4 align-top font-semibold">
+                              <span
+                                className={
+                                  l.statusLabel === 'blocked'
+                                    ? 'text-[#8B261D]'
+                                    : l.statusLabel === 'confirmed'
+                                    ? 'text-[#1E5631]'
+                                    : l.statusLabel === 'pending_review'
+                                    ? 'text-[#1E3A5F]'
+                                    : l.statusLabel === 'admin'
+                                    ? 'text-[#0E1726]'
+                                    : 'text-[#8A611C]'
+                                }
+                              >
+                                {l.statusLabel.replace('_', ' ').toUpperCase()}
+                              </span>
+                            </td>
+                            <td className="py-3.5 align-top text-right whitespace-nowrap">
+                              {l.isExemptAdmin ? (
+                                <span className="text-[#5E5850]">Exempt</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleToggleLearnerBlock(l)}
+                                  className={`px-3 py-1.5 text-[11px] font-semibold rounded-sm cursor-pointer ${
+                                    l.blocked
+                                      ? 'border border-[#1E5631] text-[#1E5631]'
+                                      : 'border border-[#8B261D] text-[#8B261D]'
+                                  }`}
+                                >
+                                  {l.blocked ? 'Reinstate' : 'Block Permanently'}
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 

@@ -67,6 +67,9 @@ try {
 
 export const firebaseAuth = authInstance;
 export const firebaseProjectId = firebaseConfig.projectId;
+export function getFirestoreDb(): Firestore | null {
+  return firestoreInstance;
+}
 
 export function isAdminEmail(email: string | null | undefined): boolean {
   return String(email ?? '').trim().toLowerCase() === CHAMPIONSHIP_CONFIG.adminEmail;

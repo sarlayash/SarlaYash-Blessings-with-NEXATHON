@@ -16,9 +16,11 @@ service cloud.firestore {
         && request.auth.token.email.lower() == 'kapilnarula27july@gmail.com';
     }
 
-    // Participant private profiles & sign-in sessions
+    // Participant private profiles, 24h payment deadlines, blocking state & sessions
     match /users/{uid} {
-      allow read, write: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);
+      allow read: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);
+      allow create: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);
+      allow update: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);
 
       match /sessions/{sessionId} {
         allow read: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);
@@ -36,6 +38,14 @@ service cloud.firestore {
         && request.resource.data.utr.size() >= 6;
       allow read: if isAdmin() || (isGoogleAuth() && resource.data.uid == request.auth.uid);
       allow update, delete: if isAdmin();
+    }
+
+    // In-app notifications & automated 24h reminders
+    match /notifications/{notifId} {
+      allow read: if isAdmin() || (isGoogleAuth() && resource.data.recipientUid == request.auth.uid);
+      allow create: if isAdmin() || isGoogleAuth();
+      allow update: if isAdmin() || (isGoogleAuth() && resource.data.recipientUid == request.auth.uid);
+      allow delete: if isAdmin();
     }
 
     // Monthly global editions (public read, admin write)

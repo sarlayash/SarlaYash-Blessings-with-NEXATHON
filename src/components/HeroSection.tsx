@@ -1,16 +1,19 @@
-import { ArrowUpRight, Play } from 'lucide-react';
+import { ArrowUpRight, Play, Smartphone } from 'lucide-react';
 import { CHAMPIONSHIP_CONFIG, type ISTStatus } from '../data/championship';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeroSectionProps {
   istStatus: ISTStatus;
   onNavigate: (sectionId: string) => void;
   onOpenTutorial: () => void;
+  onOpenMobileApp: () => void;
 }
 
 export function HeroSection({
   istStatus,
   onNavigate,
   onOpenTutorial,
+  onOpenMobileApp,
 }: HeroSectionProps) {
   return (
     <section id="top" className="relative bg-[#FAF8F4] border-b border-[#E5DFD5]">
@@ -72,6 +75,16 @@ export function HeroSection({
                   <Play className="w-3.5 h-3.5" />
                   Guided Tour (EN / हिन्दी)
                 </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={onOpenMobileApp}
+                  className="inline-flex items-center gap-1.5 font-medium text-[#1E3A5F] hover:text-[#0E1726] transition-colors cursor-pointer"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  Mobile App View
+                </button>
+                <PWAInstallButton compact />
               </div>
             </div>
           </div>

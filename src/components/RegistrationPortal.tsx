@@ -21,18 +21,32 @@ import {
   type ProfileData,
   type RegistrationRecord,
 } from '../lib/firebase';
+import {
+  formatCountdown,
+  notifyAdminPaymentSubmitted,
+  type InAppNotification,
+  type LearnerStanding,
+} from '../lib/lifecycle';
+import { NotificationsCenter } from './NotificationsCenter';
 
 interface RegistrationPortalProps {
   currentUser: User | null;
+  standing: LearnerStanding | null;
+  notifications: InAppNotification[];
+  testBusy: boolean;
   istStatus: ISTStatus;
   editions: EditionRecord[];
   authNotice: string;
   authBusy: boolean;
   onGoogleSignIn: () => Promise<void>;
   onOpenAdminDashboard: () => void;
+  onMarkRead: (id: string) => void;
+  onMarkAllRead: () => void;
+  onSendTestNotification: () => void;
+  onRefreshStanding: () => void;
 }
 
-type PortalTab = 'register' | 'submissions' | 'profile';
+type PortalTab = 'register' | 'submissions' | 'notifications' | 'profile';
 
 function sameCalendarMonth(ts?: number): boolean {
   if (!ts) return false;
@@ -54,12 +68,19 @@ function GoogleMark() {
 
 export function RegistrationPortal({
   currentUser,
+  standing,
+  notifications,
+  testBusy,
   istStatus,
   editions,
   authNotice,
   authBusy,
   onGoogleSignIn,
   onOpenAdminDashboard,
+  onMarkRead,
+  onMarkAllRead,
+  onSendTestNotification,
+  onRefreshStanding,
 }: RegistrationPortalProps) {
   const [activeTab, setActiveTab] = useState<PortalTab>('register');
   const [localNotice, setLocalNotice] = useState<string>('');
@@ -229,12 +250,14 @@ export function RegistrationPortal({
       if (res.error) {
         setRegMessage({ type: 'error', text: res.error });
       } else {
+        await notifyAdminPaymentSubmitted(currentUser, payload.edition, payload.utr);
         setRegMessage({
           type: 'ok',
-          text: `Registration recorded for ${payload.edition} (Record ID: ${res.key ?? 'pending'} · UTR: ${payload.utr}). Seat confirmation follows manual admin verification.`,
+          text: `Registration recorded for ${payload.edition} (Record ID: ${res.key ?? 'pending'} · UTR: ${payload.utr}). Your 24-hour auto-block timer is paused while the administrator verifies your payment.`,
         });
         setUtr('');
         void fetchUserRegistrations(currentUser.uid).then(setMyRegistrations);
+        onRefreshStanding();
       }
     } finally {
       setRegBusy(false);
@@ -367,16 +390,39 @@ export function RegistrationPortal({
           </div>
         )}
 
+        {/* 24-Hour Payment Deadline Countdown Banner */}
+        {currentUser && standing && standing.statusLabel === 'unpaid_active' && (
+          <div className="bg-[#FFF4E5] border border-[#E6B87A] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-semibold text-[#663C00]">
+                24-Hour Payment Window Active — Auto-Block Protection
+              </p>
+              <p className="text-xs text-[#7A4A00]">
+                Complete your {CHAMPIONSHIP_CONFIG.registrationFeeFormatted} UPI payment and
+                submit the UTR before the timer ends. Unpaid accounts are permanently blocked
+                after 24 hours with automatic reminders.
+              </p>
+            </div>
+            <p className="font-mono text-xl font-medium text-[#663C00] tabular-nums shrink-0">
+              {formatCountdown(standing.remainingMs)}
+            </p>
+          </div>
+        )}
+
         {/* Portal Segmented Controls */}
         <div
           role="tablist"
           aria-label="Registration portal tabs"
-          className="inline-flex items-center p-1 bg-[#F1EDE5] rounded-sm"
+          className="flex flex-wrap items-center gap-1 p-1 bg-[#F1EDE5] rounded-sm w-fit max-w-full"
         >
           {(
             [
               ['register', 'Registration & UPI'],
               ['submissions', `My Registrations (${myRegistrations.length})`],
+              [
+                'notifications',
+                `Notifications${notifications.filter((n) => !n.read).length ? ` (${notifications.filter((n) => !n.read).length})` : ''}`,
+              ],
               ['profile', 'Participant Profile'],
             ] as const
           ).map(([key, label]) => (
@@ -813,6 +859,19 @@ export function RegistrationPortal({
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {activeTab === 'notifications' && (
+          <div className="max-w-3xl">
+            <NotificationsCenter
+              notifications={notifications}
+              isAdmin={isAdmin}
+              onMarkRead={onMarkRead}
+              onMarkAllRead={onMarkAllRead}
+              onSendTest={onSendTestNotification}
+              testBusy={testBusy}
+            />
           </div>
         )}
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  CHAMPIONSHIP_CONFIG,
   DEFAULT_EDITIONS,
   getISTStatus,
   type EditionRecord,
@@ -10,8 +11,19 @@ import {
   fetchEditions,
   isVerifiedAdmin,
   signInWithGoogleAccount,
+  signOutAccount,
   subscribeToAuth,
 } from './lib/firebase';
+import {
+  ADMIN_CHANNEL,
+  evaluateLearnerAccount,
+  fetchNotificationsForUser,
+  markAllNotificationsRead,
+  markNotificationRead,
+  sendAdHocNotification,
+  type InAppNotification,
+  type LearnerStanding,
+} from './lib/lifecycle';
 import { Header } from './components/Header';
 import { HeroSection } from './components/HeroSection';
 import { TracksSection } from './components/TracksSection';
@@ -22,26 +34,67 @@ import { GuidelinesSection } from './components/GuidelinesSection';
 import { Footer } from './components/Footer';
 import { TutorialModal } from './components/TutorialModal';
 import { AdminDashboard } from './components/AdminDashboard';
+import { BlockedAccountScreen } from './components/BlockedAccountScreen';
+import { MobileAppView } from './components/MobileAppView';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [standing, setStanding] = useState<LearnerStanding | null>(null);
+  const [notifications, setNotifications] = useState<InAppNotification[]>([]);
+  const [testBusy, setTestBusy] = useState(false);
+
   const [authNotice, setAuthNotice] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   const [showAdminDashboard, setShowAdminDashboard] = useState(false);
   const [editions, setEditions] = useState<EditionRecord[]>(DEFAULT_EDITIONS);
   const [istStatus, setIstStatus] = useState<ISTStatus>(() => getISTStatus());
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [mobileOverride, setMobileOverride] = useState<'auto' | 'mobile' | 'desktop'>('auto');
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia('(max-width: 767px)').matches;
+  });
   const [initialVerifyId] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
     return new URLSearchParams(window.location.search).get('verify') ?? '';
   });
 
   const isAdmin = isVerifiedAdmin(currentUser);
+  const showMobileApp =
+    (mobileOverride === 'mobile' || (mobileOverride === 'auto' && isCompactViewport)) &&
+    !showAdminDashboard &&
+    !initialVerifyId;
+
+  const refreshAccountLifecycle = useCallback(async (user: User | null) => {
+    if (!user) {
+      setStanding(null);
+      setNotifications([]);
+      return;
+    }
+    const admin = isVerifiedAdmin(user);
+    const [evaluated, inbox] = await Promise.all([
+      evaluateLearnerAccount(user),
+      fetchNotificationsForUser(user.uid, admin),
+    ]);
+    setStanding(evaluated);
+    setNotifications(inbox);
+  }, []);
+
+  // Track responsive viewport width for automatic Mobile App Companion mode
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = (e: MediaQueryListEvent) => setIsCompactViewport(e.matches);
+    setIsCompactViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   // Subscribe to Firebase Google Auth — auto-load Admin Dashboard for kapilnarula27july@gmail.com
   useEffect(() => {
     const unsubscribe = subscribeToAuth((user) => {
       setCurrentUser(user);
+      void refreshAccountLifecycle(user);
       if (isVerifiedAdmin(user) && !initialVerifyId) {
         setShowAdminDashboard(true);
       } else if (!user) {
@@ -49,18 +102,28 @@ export default function App() {
       }
     });
     return () => unsubscribe();
-  }, [initialVerifyId]);
+  }, [initialVerifyId, refreshAccountLifecycle]);
 
   useEffect(() => {
     void fetchEditions().then(setEditions);
   }, []);
 
+  // Tick IST clock and unpaid learner 24-hour countdown every second
   useEffect(() => {
     const interval = window.setInterval(() => {
       setIstStatus(getISTStatus());
+      setStanding((prev) => {
+        if (!prev || prev.statusLabel !== 'unpaid_active') return prev;
+        const remainingMs = Math.max(0, prev.paymentDeadlineMs - Date.now());
+        if (remainingMs === 0 && currentUser) {
+          void refreshAccountLifecycle(currentUser);
+          return { ...prev, remainingMs: 0, blocked: true, statusLabel: 'blocked' };
+        }
+        return { ...prev, remainingMs };
+      });
     }, 1000);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [currentUser, refreshAccountLifecycle]);
 
   useEffect(() => {
     if (!initialVerifyId) return;
@@ -73,6 +136,7 @@ export default function App() {
 
   const handleNavigate = useCallback((sectionId: string) => {
     setShowAdminDashboard(false);
+    setMobileOverride('desktop');
     window.setTimeout(() => {
       if (sectionId === 'top') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -89,23 +153,109 @@ export default function App() {
       const result = await signInWithGoogleAccount();
       if (result.error) {
         setAuthNotice(result.error);
-        handleNavigate('register');
+        if (!showMobileApp) handleNavigate('register');
         return;
       }
       if (result.user) {
+        await refreshAccountLifecycle(result.user);
         if (isVerifiedAdmin(result.user)) {
           setAuthNotice(`Administrator session verified: ${result.user.email}`);
           setShowAdminDashboard(true);
+          setMobileOverride('desktop');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         } else {
           setAuthNotice(`Signed in with Google as ${result.user.email ?? 'verified user'}.`);
-          handleNavigate('register');
+          if (!showMobileApp) handleNavigate('register');
         }
       }
     } finally {
       setAuthBusy(false);
     }
   };
+
+  const handleMarkRead = useCallback((id: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    void markNotificationRead(id);
+  }, []);
+
+  const handleMarkAllRead = useCallback(() => {
+    setNotifications((prev) => {
+      const unreadIds = prev.filter((n) => !n.read).map((n) => n.id);
+      if (unreadIds.length > 0) void markAllNotificationsRead(unreadIds);
+      return prev.map((n) => ({ ...n, read: true }));
+    });
+  }, []);
+
+  const handleSendTestNotification = useCallback(async () => {
+    setTestBusy(true);
+    try {
+      const adminChannel = isVerifiedAdmin(currentUser);
+      const timeStr = new Date().toLocaleTimeString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true,
+      });
+      const created = await sendAdHocNotification({
+        recipientUid: adminChannel
+          ? ADMIN_CHANNEL
+          : currentUser?.uid ?? 'guest-preview',
+        recipientEmail: adminChannel
+          ? CHAMPIONSHIP_CONFIG.adminEmail
+          : currentUser?.email ?? 'guest@preview',
+        kind: 'test',
+        title: adminChannel
+          ? `Admin Test Alert (${timeStr} IST)`
+          : `Participant Test Reminder (${timeStr} IST)`,
+        body: adminChannel
+          ? `In-app alerts verified for ${CHAMPIONSHIP_CONFIG.adminEmail}. New Google sign-ups, UTR submissions, and 24-hour auto-blocks deliver here automatically.`
+          : `Your in-app notification channel is active. You will receive automatic 12h, 6h, and 1h payment reminders before the 24-hour lock window closes.`,
+        smsPreview: true,
+      });
+      setNotifications((prev) => [created, ...prev]);
+    } finally {
+      setTestBusy(false);
+    }
+  }, [currentUser]);
+
+  // Permanent Block Gate for unpaid learners past 24 hours
+  if (currentUser && standing?.blocked && !isAdmin) {
+    return (
+      <BlockedAccountScreen
+        standing={standing}
+        onSignOut={() => void signOutAccount()}
+      />
+    );
+  }
+
+  // Dedicated Eye-Friendly Mobile App Companion Mode
+  if (showMobileApp) {
+    return (
+      <MobileAppView
+        currentUser={currentUser}
+        standing={standing}
+        istStatus={istStatus}
+        editions={editions}
+        notifications={notifications}
+        authBusy={authBusy}
+        authNotice={authNotice}
+        onGoogleSignIn={handleGoogleSignIn}
+        onMarkRead={handleMarkRead}
+        onMarkAllRead={handleMarkAllRead}
+        onSendTestNotification={() => void handleSendTestNotification()}
+        onSwitchToDesktop={() => setMobileOverride('desktop')}
+        onOpenAdminDashboard={() => {
+          setShowAdminDashboard(true);
+          setMobileOverride('desktop');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onRefreshStanding={() => void refreshAccountLifecycle(currentUser)}
+        testBusy={testBusy}
+        isAdmin={isAdmin}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#FAF8F4] text-[#141311] flex flex-col">
@@ -132,6 +282,14 @@ export default function App() {
         {isAdmin && showAdminDashboard && currentUser ? (
           <AdminDashboard
             adminUser={currentUser}
+            notifications={notifications}
+            testBusy={testBusy}
+            onMarkRead={handleMarkRead}
+            onMarkAllRead={handleMarkAllRead}
+            onSendTestNotification={() => void handleSendTestNotification()}
+            onNotificationCreated={(notif) =>
+              setNotifications((prev) => [notif, ...prev])
+            }
             onOpenPublicSite={() => handleNavigate('top')}
             onOpenCredentialStudio={() => handleNavigate('credentials')}
             onEditionsChanged={setEditions}
@@ -142,6 +300,10 @@ export default function App() {
               istStatus={istStatus}
               onNavigate={handleNavigate}
               onOpenTutorial={() => setTutorialOpen(true)}
+              onOpenMobileApp={() => {
+                setMobileOverride('mobile');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
             />
             <TracksSection />
             <HonorsSection />
@@ -151,6 +313,9 @@ export default function App() {
             />
             <RegistrationPortal
               currentUser={currentUser}
+              standing={standing}
+              notifications={notifications}
+              testBusy={testBusy}
               istStatus={istStatus}
               editions={editions}
               authNotice={authNotice}
@@ -160,13 +325,24 @@ export default function App() {
                 setShowAdminDashboard(true);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
+              onMarkRead={handleMarkRead}
+              onMarkAllRead={handleMarkAllRead}
+              onSendTestNotification={() => void handleSendTestNotification()}
+              onRefreshStanding={() => void refreshAccountLifecycle(currentUser)}
             />
             <GuidelinesSection />
           </>
         )}
       </main>
 
-      <Footer onNavigate={handleNavigate} />
+      <Footer
+        onNavigate={handleNavigate}
+        onOpenMobileApp={() => {
+          setShowAdminDashboard(false);
+          setMobileOverride('mobile');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+      />
 
       <TutorialModal open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
     </div>
