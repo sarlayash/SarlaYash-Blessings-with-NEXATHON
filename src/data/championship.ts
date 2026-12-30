@@ -309,6 +309,11 @@ export interface CredentialRecord {
   issuedBy: string;
   status: 'valid' | 'revoked';
   source: 'firebase' | 'local' | 'specimen';
+  recipientEmail?: string;
+  recipientUid?: string;
+  badgeTier?: BadgeTier;
+  issuedAtMs?: number;
+  issuedAtDisplay?: string;
 }
 
 export const SPECIMEN_CREDENTIALS: CredentialRecord[] = [
@@ -324,6 +329,8 @@ export const SPECIMEN_CREDENTIALS: CredentialRecord[] = [
     issuedBy: 'Kapil · Founder & Authorised Signatory',
     status: 'valid',
     source: 'specimen',
+    badgeTier: 'champion',
+    issuedAtDisplay: 'Specimen Reference (Not Issued)',
   },
 ];
 

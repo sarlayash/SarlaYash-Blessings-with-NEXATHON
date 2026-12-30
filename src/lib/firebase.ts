@@ -34,10 +34,12 @@ import {
 import {
   CHAMPIONSHIP_CONFIG,
   DEFAULT_EDITIONS,
+  type BadgeTier,
   type CredentialRecord,
   type EditionRecord,
   type PaymentStatus,
 } from '../data/championship';
+import { RoyalTimeService } from '../domain/NexathonOOP';
 
 // Client Firebase configuration (Google Sign-In only)
 const firebaseConfig = {
@@ -150,6 +152,46 @@ export async function signInWithGoogleAccount(): Promise<{ user?: User; error?: 
 
     if (firestoreInstance && result.user) {
       const role = isAdminEmail(result.user.email) ? 'admin' : 'participant';
+      const nowMs = Date.now();
+      const userRef = doc(firestoreInstance, 'users', result.user.uid);
+      try {
+        const existingUser = await getDoc(userRef);
+        const existingData = existingUser.exists()
+          ? (existingUser.data() as Record<string, unknown>)
+          : null;
+        const signupAtMs =
+          typeof existingData?.signupAtMs === 'number' ? existingData.signupAtMs : nowMs;
+        const paymentDeadlineMs =
+          typeof existingData?.paymentDeadlineMs === 'number'
+            ? existingData.paymentDeadlineMs
+            : signupAtMs + 24 * 60 * 60 * 1000;
+
+        await setDoc(
+          userRef,
+          {
+            uid: result.user.uid,
+            email: (result.user.email ?? '').toLowerCase(),
+            displayName: result.user.displayName ?? result.user.email ?? '',
+            authProvider: 'google.com',
+            role,
+            signupAtMs,
+            paymentDeadlineMs,
+            lastSignInAtMs: nowMs,
+            lastSignInAt: serverTimestamp(),
+            ...(existingData
+              ? {}
+              : {
+                  signupAt: serverTimestamp(),
+                  blocked: false,
+                  hasSubmittedPayment: false,
+                  paymentConfirmed: false,
+                }),
+          },
+          { merge: true }
+        );
+      } catch {
+        // Non-blocking
+      }
       try {
         await addDoc(collection(firestoreInstance, 'users', result.user.uid, 'sessions'), {
           email: result.user.email ?? '',
@@ -799,17 +841,23 @@ export async function publishRecognitionToFirebase(
   if (!firestoreInstance || !authInstance?.currentUser) return false;
   if (!isVerifiedAdmin(authInstance.currentUser)) return false;
   try {
+    const nowMs = record.issuedAtMs ?? Date.now();
+    const issuedAtDisplay =
+      record.issuedAtDisplay ?? RoyalTimeService.formatFullDateTime(nowMs);
     await setDoc(doc(firestoreInstance, 'recognition', record.id), {
       ...record,
+      recipientEmail: (record.recipientEmail ?? '').trim().toLowerCase(),
+      recipientUid: (record.recipientUid ?? '').trim(),
       issuedAt: serverTimestamp(),
-      issuedAtMs: Date.now(),
+      issuedAtMs: nowMs,
+      issuedAtDisplay,
     });
     void recordAuditLog(
       authInstance.currentUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
       'admin',
       'CREDENTIAL_ISSUED',
       record.id,
-      `${record.name} · ${record.title} · ${record.edition}`
+      `${record.name} (${record.recipientEmail || 'no email'}) · ${record.title} · ${record.edition} · ${issuedAtDisplay}`
     );
     return true;
   } catch {
@@ -817,28 +865,79 @@ export async function publishRecognitionToFirebase(
   }
 }
 
+function parseCredentialDoc(id: string, val: Partial<CredentialRecord>): CredentialRecord {
+  const issuedAtMs = typeof val.issuedAtMs === 'number' ? val.issuedAtMs : undefined;
+  return {
+    id: val.id ?? id,
+    name: val.name ?? '',
+    edition: val.edition ?? CHAMPIONSHIP_CONFIG.edition,
+    track: val.track ?? 'Aptitude + Soft Skills + DSA',
+    score: val.score ?? '—',
+    date: val.date ?? RoyalTimeService.todayIso(),
+    prizeAmount: val.prizeAmount ?? CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted,
+    title: val.title ?? 'Monthly Champion',
+    issuedBy: val.issuedBy ?? 'Kapil · Founder & Authorised Signatory',
+    status: val.status === 'revoked' ? 'revoked' : 'valid',
+    source: 'firebase',
+    recipientEmail: val.recipientEmail ? String(val.recipientEmail).toLowerCase() : undefined,
+    recipientUid: val.recipientUid ? String(val.recipientUid) : undefined,
+    badgeTier: val.badgeTier as BadgeTier | undefined,
+    issuedAtMs,
+    issuedAtDisplay:
+      val.issuedAtDisplay ??
+      (issuedAtMs ? RoyalTimeService.formatFullDateTime(issuedAtMs) : undefined),
+  };
+}
+
 export async function fetchAllRecognitionsAdmin(): Promise<CredentialRecord[]> {
   if (!firestoreInstance) return [];
   try {
     const snap = await getDocs(
-      query(collection(firestoreInstance, 'recognition'), orderBy('issuedAtMs', 'desc'), limit(100))
+      query(collection(firestoreInstance, 'recognition'), limit(200))
     );
-    return snap.docs.map((d) => {
-      const val = d.data() as Partial<CredentialRecord>;
-      return {
-        id: val.id ?? d.id,
-        name: val.name ?? '',
-        edition: val.edition ?? CHAMPIONSHIP_CONFIG.edition,
-        track: val.track ?? '',
-        score: val.score ?? '—',
-        date: val.date ?? CHAMPIONSHIP_CONFIG.editionDateIso,
-        prizeAmount: val.prizeAmount ?? CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted,
-        title: val.title ?? 'Monthly Champion',
-        issuedBy: val.issuedBy ?? 'Kapil · Authorised Signatory',
-        status: val.status === 'revoked' ? 'revoked' : 'valid',
-        source: 'firebase',
-      };
-    });
+    return snap.docs
+      .map((d) => parseCredentialDoc(d.id, d.data() as Partial<CredentialRecord>))
+      .sort((a, b) => (b.issuedAtMs ?? 0) - (a.issuedAtMs ?? 0));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Loads ONLY credentials explicitly issued by Admin to this verified Google user.
+ */
+export async function fetchParticipantIssuedCredentials(
+  uid: string,
+  email: string
+): Promise<CredentialRecord[]> {
+  if (!firestoreInstance || (!uid && !email)) return [];
+  const cleanEmail = email.trim().toLowerCase();
+  const map = new Map<string, CredentialRecord>();
+  try {
+    const col = collection(firestoreInstance, 'recognition');
+    const tasks: Promise<unknown>[] = [];
+    if (uid) {
+      tasks.push(
+        getDocs(query(col, where('recipientUid', '==', uid), limit(30))).then((snap) => {
+          snap.docs.forEach((d) => {
+            const parsed = parseCredentialDoc(d.id, d.data() as Partial<CredentialRecord>);
+            if (parsed.status === 'valid') map.set(parsed.id, parsed);
+          });
+        })
+      );
+    }
+    if (cleanEmail) {
+      tasks.push(
+        getDocs(query(col, where('recipientEmail', '==', cleanEmail), limit(30))).then((snap) => {
+          snap.docs.forEach((d) => {
+            const parsed = parseCredentialDoc(d.id, d.data() as Partial<CredentialRecord>);
+            if (parsed.status === 'valid') map.set(parsed.id, parsed);
+          });
+        })
+      );
+    }
+    await Promise.allSettled(tasks);
+    return Array.from(map.values()).sort((a, b) => (b.issuedAtMs ?? 0) - (a.issuedAtMs ?? 0));
   } catch {
     return [];
   }
@@ -891,19 +990,7 @@ export async function lookupRecognitionFromFirebase(
     if (!snap.exists()) return null;
     const val = snap.data() as Partial<CredentialRecord>;
     if (!val.name || !val.edition) return null;
-    return {
-      id: val.id ?? id.trim(),
-      name: val.name,
-      edition: val.edition,
-      track: val.track ?? 'Aptitude + Soft Skills + DSA',
-      score: val.score ?? 'Not published',
-      date: val.date ?? '2027-01-31',
-      prizeAmount: val.prizeAmount ?? CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted,
-      title: val.title ?? 'Monthly Champion',
-      issuedBy: val.issuedBy ?? 'Kapil · Authorised Signatory',
-      status: val.status === 'revoked' ? 'revoked' : 'valid',
-      source: 'firebase',
-    };
+    return parseCredentialDoc(snap.id, val);
   } catch {
     return null;
   }

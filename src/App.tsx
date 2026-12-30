@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   CHAMPIONSHIP_CONFIG,
   DEFAULT_EDITIONS,
   getISTStatus,
+  type CredentialRecord,
   type EditionRecord,
   type ISTStatus,
 } from './data/championship';
+import { AccountSessionFactory } from './domain/NexathonOOP';
 import {
   fetchEditions,
-  isVerifiedAdmin,
+  fetchParticipantIssuedCredentials,
   signInWithGoogleAccount,
   signOutAccount,
   subscribeToAuth,
@@ -42,6 +44,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [standing, setStanding] = useState<LearnerStanding | null>(null);
   const [notifications, setNotifications] = useState<InAppNotification[]>([]);
+  const [issuedCredentials, setIssuedCredentials] = useState<CredentialRecord[]>([]);
   const [testBusy, setTestBusy] = useState(false);
 
   const [authNotice, setAuthNotice] = useState('');
@@ -66,7 +69,13 @@ export default function App() {
   });
   const [farewellName, setFarewellName] = useState<string>('');
 
-  const isAdmin = isVerifiedAdmin(currentUser);
+  // OOP Polymorphic Role Session (GuestSession | ParticipantAccountSession | AdminAccountSession)
+  const session = useMemo(
+    () => AccountSessionFactory.fromFirebaseUser(currentUser),
+    [currentUser]
+  );
+  const isAdmin = session.canAccessAdminConsole();
+
   const showMobileApp =
     (mobileOverride === 'mobile' || (mobileOverride === 'auto' && isCompactViewport)) &&
     !showAdminDashboard &&
@@ -76,15 +85,21 @@ export default function App() {
     if (!user) {
       setStanding(null);
       setNotifications([]);
+      setIssuedCredentials([]);
       return;
     }
-    const admin = isVerifiedAdmin(user);
-    const [evaluated, inbox] = await Promise.all([
+    const activeSession = AccountSessionFactory.fromFirebaseUser(user);
+    const admin = activeSession.canAccessAdminConsole();
+    const [evaluated, inbox, ownedCreds] = await Promise.all([
       evaluateLearnerAccount(user),
       fetchNotificationsForUser(user.uid, admin),
+      admin
+        ? Promise.resolve<CredentialRecord[]>([])
+        : fetchParticipantIssuedCredentials(user.uid, user.email ?? ''),
     ]);
     setStanding(evaluated);
     setNotifications(inbox);
+    setIssuedCredentials(ownedCreds);
   }, []);
 
   // Track responsive viewport width for automatic Mobile App Companion mode
@@ -97,14 +112,17 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Subscribe to Firebase Google Auth — auto-load Admin Dashboard for kapilnarula27july@gmail.com
+  // Subscribe to Firebase Google Auth — strictly separates Admin vs Participant sessions
   useEffect(() => {
     const unsubscribe = subscribeToAuth((user) => {
       setCurrentUser(user);
       void refreshAccountLifecycle(user);
-      if (isVerifiedAdmin(user) && !initialVerifyId) {
+      const nextSession = AccountSessionFactory.fromFirebaseUser(user);
+      if (nextSession.canAccessAdminConsole() && !initialVerifyId) {
         setShowAdminDashboard(true);
       } else if (!user) {
+        setShowAdminDashboard(false);
+      } else {
         setShowAdminDashboard(false);
       }
     });
@@ -115,7 +133,7 @@ export default function App() {
     void fetchEditions().then(setEditions);
   }, []);
 
-  // Tick IST clock and unpaid learner 24-hour countdown every second
+  // Tick real IST Date & Time clock and unpaid learner 24-hour countdown every second
   useEffect(() => {
     const interval = window.setInterval(() => {
       setIstStatus(getISTStatus());
@@ -153,7 +171,7 @@ export default function App() {
     }, 40);
   }, []);
 
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = useCallback(async () => {
     setAuthBusy(true);
     setAuthNotice('');
     try {
@@ -165,20 +183,22 @@ export default function App() {
       }
       if (result.user) {
         await refreshAccountLifecycle(result.user);
-        if (isVerifiedAdmin(result.user)) {
-          setAuthNotice(`Administrator session verified: ${result.user.email}`);
+        const signedSession = AccountSessionFactory.fromFirebaseUser(result.user);
+        if (signedSession.canAccessAdminConsole()) {
+          setAuthNotice(`Administrator session verified: ${signedSession.email}`);
           setShowAdminDashboard(true);
           setMobileOverride('desktop');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         } else {
-          setAuthNotice(`Signed in with Google as ${result.user.email ?? 'verified user'}.`);
+          setAuthNotice(`Signed in with Google as ${signedSession.email}.`);
+          setShowAdminDashboard(false);
           if (!showMobileApp) handleNavigate('register');
         }
       }
     } finally {
       setAuthBusy(false);
     }
-  };
+  }, [showMobileApp, handleNavigate, refreshAccountLifecycle]);
 
   const handleMarkRead = useCallback((id: string) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
@@ -196,7 +216,7 @@ export default function App() {
   const handleSendTestNotification = useCallback(async () => {
     setTestBusy(true);
     try {
-      const adminChannel = isVerifiedAdmin(currentUser);
+      const adminChannel = session.canAccessAdminConsole();
       const timeStr = new Date().toLocaleTimeString('en-IN', {
         timeZone: 'Asia/Kolkata',
         hour: '2-digit',
@@ -224,15 +244,20 @@ export default function App() {
     } finally {
       setTestBusy(false);
     }
-  }, [currentUser]);
+  }, [session, currentUser]);
 
   const handleLogOff = useCallback(() => {
-    setFarewellName(currentUser?.displayName || currentUser?.email || '');
-    setCurtainMode('logoff');
+    setFarewellName(session.displayName || session.email || '');
+    // Synchronously clear all private state so zero prior-user data flashes during farewell
+    setCurrentUser(null);
+    setStanding(null);
+    setNotifications([]);
+    setIssuedCredentials([]);
     setShowAdminDashboard(false);
     setAuthNotice('Logged off securely.');
+    setCurtainMode('logoff');
     void signOutAccount();
-  }, [currentUser]);
+  }, [session]);
 
   const handleWelcomeComplete = useCallback(() => {
     setCurtainMode(null);
@@ -247,6 +272,10 @@ export default function App() {
     setCurtainMode(null);
     void handleGoogleSignIn();
   }, [handleGoogleSignIn]);
+
+  const handleCredentialIssued = useCallback((record: CredentialRecord) => {
+    setIssuedCredentials((prev) => [record, ...prev.filter((item) => item.id !== record.id)]);
+  }, []);
 
   const curtainElement = (
     <RoyalCurtain
@@ -310,8 +339,7 @@ export default function App() {
       </a>
 
       <Header
-        isSignedIn={Boolean(currentUser)}
-        isAdmin={isAdmin}
+        session={session}
         adminViewActive={isAdmin && showAdminDashboard}
         onNavigate={handleNavigate}
         onAuthAction={() => void handleGoogleSignIn()}
@@ -351,10 +379,17 @@ export default function App() {
               }}
             />
             <TracksSection />
-            <HonorsSection />
+            <HonorsSection
+              session={session}
+              issuedCredentials={issuedCredentials}
+              istStatus={istStatus}
+            />
             <CredentialsStudio
-              currentUser={currentUser}
+              session={session}
+              issuedCredentials={issuedCredentials}
+              istStatus={istStatus}
               initialVerifyId={initialVerifyId}
+              onCredentialIssued={handleCredentialIssued}
             />
             <RegistrationPortal
               currentUser={currentUser}

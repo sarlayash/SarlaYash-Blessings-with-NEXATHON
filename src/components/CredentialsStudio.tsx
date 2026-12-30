@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { User } from 'firebase/auth';
 import {
   CheckCircle2,
   Download,
   FileText,
+  Lock,
   Printer,
   Search,
   ShieldCheck,
@@ -13,64 +13,72 @@ import {
   CHAMPIONSHIP_CONFIG,
   CHAMPIONSHIP_TRACKS,
   SPECIMEN_CREDENTIALS,
+  type BadgeTier,
   type CredentialRecord,
+  type ISTStatus,
 } from '../data/championship';
+import {
+  CertificateArtifact,
+  LetterOfRecognitionArtifact,
+  RoyalTimeService,
+  type BaseAccountSession,
+} from '../domain/NexathonOOP';
 import {
   downloadCertificatePdf,
   downloadCertificatePng,
   downloadLorPdf,
 } from '../lib/exporters';
 import {
-  isVerifiedAdmin,
   lookupRecognitionFromFirebase,
   publishRecognitionToFirebase,
 } from '../lib/firebase';
+import {
+  fetchLearnerStandingsAdmin,
+  sendAdHocNotification,
+  type LearnerStanding,
+} from '../lib/lifecycle';
 import { CredentialPreview } from './CredentialPreview';
-
-const LOCAL_STORAGE_KEY = 'nexathon_issued_credentials_v2';
 
 type StudioTab = 'certificate' | 'lor' | 'verify';
 
 interface CredentialsStudioProps {
-  currentUser: User | null;
+  session: BaseAccountSession;
+  issuedCredentials: CredentialRecord[];
+  istStatus: ISTStatus;
   initialVerifyId?: string;
-}
-
-function readLocalCredentials(): CredentialRecord[] {
-  try {
-    const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  onCredentialIssued: (record: CredentialRecord) => void;
 }
 
 export function CredentialsStudio({
-  currentUser,
+  session,
+  issuedCredentials,
+  istStatus,
   initialVerifyId = '',
+  onCredentialIssued,
 }: CredentialsStudioProps) {
+  const canIssue = session.canIssueCredentials();
   const [tab, setTab] = useState<StudioTab>(initialVerifyId ? 'verify' : 'certificate');
-  const [record, setRecord] = useState<CredentialRecord>(SPECIMEN_CREDENTIALS[0]);
-  const [issuedList, setIssuedList] = useState<CredentialRecord[]>(() =>
-    typeof window !== 'undefined' ? readLocalCredentials() : []
-  );
+  const [selectedRecord, setSelectedRecord] = useState<CredentialRecord | null>(null);
 
-  // Form fields
-  const [winnerName, setWinnerName] = useState(SPECIMEN_CREDENTIALS[0].name);
+  // Admin-only Google learner picker so Admin issues strictly to verified accounts
+  const [learners, setLearners] = useState<LearnerStanding[]>([]);
+  const [selectedLearnerUid, setSelectedLearnerUid] = useState('');
+  const [recipientEmail, setRecipientEmail] = useState('');
+  const [winnerName, setWinnerName] = useState('');
   const [edition, setEdition] = useState<string>(CHAMPIONSHIP_CONFIG.edition);
   const [track, setTrack] = useState<string>(CHAMPIONSHIP_TRACKS[0].name);
   const [score, setScore] = useState('94 / 100');
   const [awardTitle, setAwardTitle] = useState('Monthly Champion');
+  const [badgeTier, setBadgeTier] = useState<BadgeTier>('champion');
   const [prizeAmount, setPrizeAmount] = useState<string>(
     CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted
   );
-  const [awardDate, setAwardDate] = useState<string>(CHAMPIONSHIP_CONFIG.editionDateIso);
+  const [awardDate, setAwardDate] = useState<string>(() => RoyalTimeService.todayIso());
   const [studioNotice, setStudioNotice] = useState<string>('');
+  const [issueBusy, setIssueBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState<string | null>(null);
 
-  // Verification state
+  // Public verification state (strictly read-only for non-admin users)
   const [verifyInput, setVerifyInput] = useState(
     initialVerifyId || SPECIMEN_CREDENTIALS[0].id
   );
@@ -80,7 +88,42 @@ export function CredentialsStudio({
   );
   const [verifySearched, setVerifySearched] = useState<boolean>(!initialVerifyId);
 
-  const isAdmin = isVerifiedAdmin(currentUser);
+  // Load learner directory ONLY for verified Administrator
+  useEffect(() => {
+    if (!canIssue) {
+      setLearners([]);
+      return;
+    }
+    void fetchLearnerStandingsAdmin().then((list) => {
+      setLearners(list.filter((l) => !l.isExemptAdmin));
+    });
+  }, [canIssue]);
+
+  // Keep participant's active credential synced with admin-issued records only
+  useEffect(() => {
+    if (canIssue) {
+      if (!selectedRecord) setSelectedRecord(SPECIMEN_CREDENTIALS[0]);
+      return;
+    }
+    if (issuedCredentials.length > 0) {
+      setSelectedRecord((prev) =>
+        prev && issuedCredentials.some((c) => c.id === prev.id)
+          ? prev
+          : issuedCredentials[0]
+      );
+    } else {
+      setSelectedRecord(null);
+    }
+  }, [canIssue, issuedCredentials, selectedRecord]);
+
+  const handleSelectLearner = (uid: string) => {
+    setSelectedLearnerUid(uid);
+    const match = learners.find((l) => l.uid === uid);
+    if (match) {
+      setWinnerName(match.displayName);
+      setRecipientEmail(match.email);
+    }
+  };
 
   const runVerificationLookup = async (idToCheck: string) => {
     const cleanId = idToCheck.trim();
@@ -92,14 +135,6 @@ export function CredentialsStudio({
       const fbRecord = await lookupRecognitionFromFirebase(cleanId);
       if (fbRecord) {
         setVerifyResult(fbRecord);
-        return;
-      }
-
-      const localMatch = readLocalCredentials().find(
-        (item) => item.id.toLowerCase() === cleanId.toLowerCase()
-      );
-      if (localMatch) {
-        setVerifyResult(localMatch);
         return;
       }
 
@@ -121,82 +156,108 @@ export function CredentialsStudio({
     }
   }, [initialVerifyId]);
 
-  const handleIssue = async (e: React.FormEvent) => {
+  const handleAdminIssue = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canIssue) return;
     const cleanedName = winnerName.trim();
+    const cleanedEmail = recipientEmail.trim().toLowerCase();
     if (!cleanedName) return;
 
-    const serialSuffix = Math.random().toString(36).slice(2, 8).toUpperCase();
-    const year = new Date().getFullYear();
-    const newRecord: CredentialRecord = {
-      id: `NX-${year}-${serialSuffix}`,
-      name: cleanedName,
-      edition: edition.trim() || CHAMPIONSHIP_CONFIG.edition,
-      track,
-      score: score.trim() || 'Not published',
-      date: awardDate || CHAMPIONSHIP_CONFIG.editionDateIso,
-      prizeAmount: prizeAmount.trim() || CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted,
-      title: awardTitle,
-      issuedBy: 'Kapil · Founder & Authorised Signatory',
-      status: 'valid',
-      source: isAdmin ? 'firebase' : 'local',
-    };
-
-    const syncedToCloud = isAdmin ? await publishRecognitionToFirebase(newRecord) : false;
-
-    const nextList = [newRecord, ...issuedList.filter((item) => item.id !== newRecord.id)].slice(
-      0,
-      20
-    );
-    setIssuedList(nextList);
+    setIssueBusy(true);
+    setStudioNotice('');
     try {
-      window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(nextList));
-    } catch {
-      // Ignore storage quota issues
-    }
+      const nowMs = Date.now();
+      const issuedAtDisplay = `${RoyalTimeService.formatFullDateTime(nowMs)} IST`;
+      const serialSuffix = Math.random().toString(36).slice(2, 8).toUpperCase();
+      const year = new Date(nowMs).getFullYear();
 
-    setRecord(newRecord);
-    setVerifyInput(newRecord.id);
-    setVerifyResult(newRecord);
-    setVerifySearched(true);
+      const newRecord: CredentialRecord = {
+        id: `NX-${year}-${serialSuffix}`,
+        name: cleanedName,
+        edition: edition.trim() || CHAMPIONSHIP_CONFIG.edition,
+        track,
+        score: score.trim() || 'Not published',
+        date: awardDate || RoyalTimeService.todayIso(),
+        prizeAmount: prizeAmount.trim() || CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted,
+        title: awardTitle,
+        badgeTier,
+        recipientEmail: cleanedEmail || undefined,
+        recipientUid: selectedLearnerUid || undefined,
+        issuedBy: 'Kapil · Founder & Authorised Signatory',
+        issuedAtMs: nowMs,
+        issuedAtDisplay,
+        status: 'valid',
+        source: 'firebase',
+      };
 
-    if (syncedToCloud) {
-      setStudioNotice(
-        `Issued ${newRecord.id} and published to the live public verification ledger.`
-      );
-    } else if (isAdmin) {
-      setStudioNotice(
-        `Issued ${newRecord.id} locally. Ensure Firebase database rules permit admin writes to publish globally.`
-      );
-    } else {
-      setStudioNotice(
-        `Generated preview credential ${newRecord.id} locally. Sign in with the administrator account to publish permanently.`
-      );
+      const synced = await publishRecognitionToFirebase(newRecord);
+      if (synced) {
+        onCredentialIssued(newRecord);
+        setSelectedRecord(newRecord);
+        setVerifyInput(newRecord.id);
+        setVerifyResult(newRecord);
+        setVerifySearched(true);
+
+        if (selectedLearnerUid || cleanedEmail) {
+          await sendAdHocNotification({
+            recipientUid: selectedLearnerUid || 'ADMIN',
+            recipientEmail: cleanedEmail || CHAMPIONSHIP_CONFIG.adminEmail,
+            kind: 'payment',
+            title: `Credential Unlocked: ${awardTitle} (${newRecord.id})`,
+            body: `Administrator issued your ${awardTitle} Certificate, Letter of Recognition, and Digital Badge on ${issuedAtDisplay}. Log in to download.`,
+            smsPreview: true,
+          });
+        }
+
+        setStudioNotice(
+          `Issued ${newRecord.id} for ${cleanedName}${cleanedEmail ? ` (${cleanedEmail})` : ''} at ${issuedAtDisplay}. Certificate, LOR & Badge are now unlocked for this recipient.`
+        );
+      } else {
+        setStudioNotice(
+          'Cloud publication failed. Confirm firestore.rules are deployed and you are signed in as kapilnarula27july@gmail.com.'
+        );
+      }
+    } finally {
+      setIssueBusy(false);
     }
   };
 
+  const activeArtifact =
+    selectedRecord && tab === 'lor'
+      ? new LetterOfRecognitionArtifact(selectedRecord)
+      : selectedRecord
+      ? new CertificateArtifact(selectedRecord)
+      : null;
+
+  const canExportActive = Boolean(
+    activeArtifact && activeArtifact.isUnlockedFor(session, issuedCredentials)
+  );
+
   const handleDownloadCertPng = async () => {
+    if (!selectedRecord || !canExportActive) return;
     setExportBusy('cert-png');
     try {
-      await downloadCertificatePng(record);
+      await downloadCertificatePng(selectedRecord);
     } finally {
       setExportBusy(null);
     }
   };
 
   const handleDownloadCertPdf = async () => {
+    if (!selectedRecord || !canExportActive) return;
     setExportBusy('cert-pdf');
     try {
-      await downloadCertificatePdf(record);
+      await downloadCertificatePdf(selectedRecord);
     } finally {
       setExportBusy(null);
     }
   };
 
   const handleDownloadLorPdf = async () => {
+    if (!selectedRecord || !canExportActive) return;
     setExportBusy('lor-pdf');
     try {
-      await downloadLorPdf(record);
+      await downloadLorPdf(selectedRecord);
     } finally {
       setExportBusy(null);
     }
@@ -212,27 +273,32 @@ export function CredentialsStudio({
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 border-b border-[#E5DFD5] pb-8">
           <div className="space-y-2 max-w-2xl">
             <p className="text-xs font-medium tracking-[0.14em] text-[#8A611C]">
-              Recognition &amp; Verification Studio
+              {canIssue
+                ? 'Administrator Issuance & Verification Studio'
+                : 'My Issued Credentials & Public Verification'}
             </p>
             <h2 className="font-serif text-3xl sm:text-5xl font-semibold text-[#0E1726] leading-tight">
-              Issue once. Verify forever.
+              {canIssue ? 'Issue once. Verify forever.' : 'Official Recognition Vault.'}
             </h2>
             <p className="text-[15px] text-[#5E5850]">
-              Compose archival Certificates of Championship and signed Letters of Recognition
-              aligned to the {CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted} monthly grant, each
-              bearing a unique QR verification code.
+              {canIssue
+                ? 'Strictly restricted to the authorised administrator. Issue timestamped Certificates, LORs, and Badges directly to verified Google accounts.'
+                : 'All Certificates of Championship, Letters of Recognition, and Digital Badges remain locked until issued by the Administrator.'}
+            </p>
+            <p className="text-xs font-mono text-[#1E3A5F] tabular-nums">
+              Live Registry Clock: {istStatus.formattedClock} IST
             </p>
           </div>
 
           <div
             role="tablist"
-            aria-label="Credential studio views"
+            aria-label="Credential views"
             className="no-print inline-flex items-center p-1 bg-[#EAE4D9] rounded-sm shrink-0 self-start lg:self-auto"
           >
             {(
               [
-                ['certificate', 'Certificate'],
-                ['lor', 'Letter of Recognition'],
+                ['certificate', canIssue ? 'Certificate' : 'My Certificate'],
+                ['lor', canIssue ? 'Letter of Recognition' : 'My LOR'],
                 ['verify', 'Verify ID'],
               ] as const
             ).map(([key, label]) => (
@@ -263,7 +329,7 @@ export function CredentialsStudio({
                 </h3>
                 <p className="text-sm text-[#5E5850] leading-relaxed">
                   Enter any NEXATHON serial identifier from a certificate footer or QR scan to
-                  confirm authenticity.
+                  verify authenticity.
                 </p>
               </div>
 
@@ -302,22 +368,17 @@ export function CredentialsStudio({
               </form>
 
               <div className="border-t border-[#E5DFD5] pt-4 space-y-2">
-                <p className="text-xs font-medium text-[#5E5850]">Quick Lookup</p>
-                <div className="flex flex-wrap gap-2">
-                  {[SPECIMEN_CREDENTIALS[0], ...issuedList.slice(0, 3)].map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        setVerifyInput(item.id);
-                        void runVerificationLookup(item.id);
-                      }}
-                      className="text-xs font-mono text-[#1E3A5F] hover:text-[#0E1726] underline underline-offset-4 cursor-pointer"
-                    >
-                      {item.id}
-                    </button>
-                  ))}
-                </div>
+                <p className="text-xs font-medium text-[#5E5850]">Reference Lookup</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerifyInput(SPECIMEN_CREDENTIALS[0].id);
+                    void runVerificationLookup(SPECIMEN_CREDENTIALS[0].id);
+                  }}
+                  className="text-xs font-mono text-[#1E3A5F] hover:text-[#0E1726] underline underline-offset-4 cursor-pointer"
+                >
+                  {SPECIMEN_CREDENTIALS[0].id}
+                </button>
               </div>
             </div>
 
@@ -330,7 +391,9 @@ export function CredentialsStudio({
                     <CheckCircle2 className="w-6 h-6 text-[#1E5631] shrink-0 mt-0.5" />
                     <div>
                       <p className="text-xs font-semibold tracking-[0.12em] text-[#1E5631]">
-                        Verified Authentic Record
+                        {verifyResult.source === 'specimen'
+                          ? 'Official Specimen Reference (Read-Only)'
+                          : 'Verified Authentic Cloud Record'}
                       </p>
                       <h3 className="font-serif text-3xl sm:text-4xl font-semibold text-[#0E1726] mt-1">
                         {verifyResult.name}
@@ -360,9 +423,9 @@ export function CredentialsStudio({
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-xs text-[#5E5850]">Competition Date</dt>
-                      <dd className="font-mono text-[#0E1726] tabular-nums mt-0.5">
-                        {verifyResult.date}
+                      <dt className="text-xs text-[#5E5850]">Issued Timestamp (IST)</dt>
+                      <dd className="font-mono text-[#0E1726] tabular-nums mt-0.5 text-xs">
+                        {verifyResult.issuedAtDisplay || verifyResult.date}
                       </dd>
                     </div>
                     <div>
@@ -374,35 +437,41 @@ export function CredentialsStudio({
                       <dd className="text-[#0E1726] mt-0.5">
                         {verifyResult.source === 'firebase'
                           ? 'Published Cloud Register'
-                          : verifyResult.source === 'specimen'
-                          ? 'Official Specimen Charter'
-                          : 'Local Browser Preview'}
+                          : 'Official Specimen Reference'}
                       </dd>
                     </div>
                   </dl>
 
-                  <div className="flex flex-wrap gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRecord(verifyResult);
-                        setTab('certificate');
-                      }}
-                      className="px-4 py-2 text-xs font-semibold bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] transition-colors rounded-sm cursor-pointer"
-                    >
-                      Open Certificate View
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRecord(verifyResult);
-                        setTab('lor');
-                      }}
-                      className="px-4 py-2 text-xs font-semibold border border-[#0E1726]/25 text-[#0E1726] hover:bg-[#F1EDE5] transition-colors rounded-sm cursor-pointer"
-                    >
-                      Open Letter of Recognition
-                    </button>
-                  </div>
+                  {session.canDownloadCredential(verifyResult, issuedCredentials) ? (
+                    <div className="flex flex-wrap gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedRecord(verifyResult);
+                          setTab('certificate');
+                        }}
+                        className="px-4 py-2 text-xs font-semibold bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] transition-colors rounded-sm cursor-pointer"
+                      >
+                        Open Certificate
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedRecord(verifyResult);
+                          setTab('lor');
+                        }}
+                        className="px-4 py-2 text-xs font-semibold border border-[#0E1726]/25 text-[#0E1726] hover:bg-[#F1EDE5] transition-colors rounded-sm cursor-pointer"
+                      >
+                        Open Letter of Recognition
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="inline-flex items-center gap-2 text-xs text-[#5E5850]">
+                      <Lock className="w-3.5 h-3.5 text-[#8A611C]" />
+                      Download is restricted exclusively to the verified recipient or
+                      administrator.
+                    </p>
+                  )}
                 </div>
               ) : verifySearched ? (
                 <div className="flex items-start gap-3">
@@ -414,33 +483,181 @@ export function CredentialsStudio({
                     <p className="text-sm text-[#5E5850] leading-relaxed">
                       No verified certificate or letter matches serial identifier{' '}
                       <span className="font-mono text-[#0E1726]">{verifyInput || '—'}</span>.
-                      Verify the exact ID printed beneath the QR code.
                     </p>
                   </div>
                 </div>
-              ) : (
-                <p className="text-sm text-[#5E5850]">
-                  Enter a credential ID to inspect its verified standing.
-                </p>
-              )}
+              ) : null}
             </div>
           </div>
+        ) : !canIssue ? (
+          /* ---------------- NON-ADMIN / PARTICIPANT STRICT LOCKED VAULT ---------------- */
+          selectedRecord && canExportActive ? (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
+              <div className="no-print xl:col-span-4 bg-[#FFFFFF] border border-[#E5DFD5] p-6 space-y-5">
+                <div className="border-b border-[#E5DFD5] pb-3 space-y-1">
+                  <p className="text-xs font-semibold text-[#1E5631] inline-flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4" />
+                    Unlocked by Administrator
+                  </p>
+                  <p className="text-xs text-[#5E5850]">
+                    Issued to <span className="font-mono">{session.email}</span>
+                  </p>
+                </div>
+
+                {issuedCredentials.length > 1 && (
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">
+                      Select Issued Credential
+                    </label>
+                    <select
+                      value={selectedRecord.id}
+                      onChange={(e) => {
+                        const match = issuedCredentials.find((c) => c.id === e.target.value);
+                        if (match) setSelectedRecord(match);
+                      }}
+                      className="w-full px-3 py-2 text-xs font-mono bg-[#FAF8F4] border border-[#D8CEBE] rounded-sm"
+                    >
+                      {issuedCredentials.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.id} · {c.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  {tab === 'certificate' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadCertPdf()}
+                        disabled={exportBusy === 'cert-pdf'}
+                        className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold bg-[#0E1726] text-white rounded-sm cursor-pointer disabled:opacity-60"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        {exportBusy === 'cert-pdf'
+                          ? 'Rendering PDF…'
+                          : 'Download Certificate PDF'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadCertPng()}
+                        disabled={exportBusy === 'cert-png'}
+                        className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold border border-[#D8CEBE] text-[#0E1726] rounded-sm cursor-pointer disabled:opacity-60"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        {exportBusy === 'cert-png'
+                          ? 'Rendering PNG…'
+                          : 'Download Certificate PNG'}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadLorPdf()}
+                      disabled={exportBusy === 'lor-pdf'}
+                      className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold bg-[#0E1726] text-white rounded-sm cursor-pointer disabled:opacity-60"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      {exportBusy === 'lor-pdf' ? 'Rendering LOR PDF…' : 'Download LOR PDF'}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-medium text-[#5E5850] hover:bg-[#F1EDE5] rounded-sm cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Print Archival Copy
+                  </button>
+                </div>
+              </div>
+
+              <div className="xl:col-span-8">
+                <CredentialPreview record={selectedRecord} mode={tab} />
+              </div>
+            </div>
+          ) : (
+            <div className="bg-[#FFFFFF] border border-[#D8CEBE] p-8 sm:p-14 text-center max-w-3xl mx-auto space-y-5">
+              <div className="w-14 h-14 mx-auto rounded-full bg-[#FAF8F4] border border-[#C9A24B]/50 flex items-center justify-center">
+                <Lock className="w-6 h-6 text-[#8A611C]" />
+              </div>
+              <div className="space-y-2">
+                <p className="text-xs font-mono tracking-[0.16em] text-[#8A611C]">
+                  LOCKED · ADMIN ISSUANCE REQUIRED
+                </p>
+                <h3 className="font-serif text-3xl sm:text-4xl font-semibold text-[#0E1726]">
+                  {tab === 'lor'
+                    ? 'Letter of Recognition is Locked'
+                    : 'Certificate of Championship is Locked'}
+                </h3>
+                <p className="text-sm text-[#5E5850] max-w-xl mx-auto leading-relaxed">
+                  {session.isAuthenticated
+                    ? `Signed in as ${session.email}. No official credentials have been issued to this account yet. Certificates, Letters of Recognition, and Badges automatically unlock once released by the administrator.`
+                    : 'Sign in with Google after completing your verified participation. Certificate issuance is strictly restricted to the administrator.'}
+                </p>
+              </div>
+              <p className="text-xs font-mono text-[#5E5850] tabular-nums">
+                Current Verified Time (IST): {istStatus.formattedClock} IST
+              </p>
+            </div>
+          )
         ) : (
+          /* ---------------- STRICTLY ADMIN-ONLY ISSUANCE CONSOLE ---------------- */
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-            {/* Composer Panel */}
             <form
-              onSubmit={handleIssue}
+              onSubmit={handleAdminIssue}
               className="no-print xl:col-span-4 bg-[#FFFFFF] border border-[#E5DFD5] p-6 space-y-4"
             >
               <div className="border-b border-[#E5DFD5] pb-3">
                 <p className="text-xs font-semibold text-[#0E1726]">
-                  {isAdmin ? 'Administrator Issuance Console' : 'Interactive Credential Composer'}
+                  Administrator Issuance Console
                 </p>
                 <p className="text-xs text-[#5E5850] mt-1">
-                  {isAdmin
-                    ? 'Signed in as authorised signatory. New records publish live.'
-                    : 'Customize fields to preview and export crisp PDF/PNG charters.'}
+                  Authorised signatory: <span className="font-mono">{session.email}</span>
                 </p>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="issue-learner-select"
+                  className="block text-xs font-medium text-[#141311] mb-1"
+                >
+                  Select Google Sign-Up (paid or unpaid)
+                </label>
+                <select
+                  id="issue-learner-select"
+                  value={selectedLearnerUid}
+                  onChange={(e) => handleSelectLearner(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-[#FAF8F4] border border-[#D8CEBE] text-[#0E1726] rounded-sm"
+                >
+                  <option value="">Manual entry below…</option>
+                  {learners.map((l) => (
+                    <option key={l.uid} value={l.uid}>
+                      {l.displayName} ({l.email}) · {l.statusLabel.replace('_', ' ')}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="recipient-email"
+                  className="block text-xs font-medium text-[#141311] mb-1"
+                >
+                  Recipient Google email (unlocks vault)
+                </label>
+                <input
+                  id="recipient-email"
+                  type="email"
+                  required
+                  value={recipientEmail}
+                  onChange={(e) => setRecipientEmail(e.target.value)}
+                  placeholder="learner@gmail.com"
+                  className="w-full px-3 py-2 text-sm font-mono bg-[#FAF8F4] border border-[#D8CEBE] text-[#0E1726] rounded-sm"
+                />
               </div>
 
               <div>
@@ -456,6 +673,7 @@ export function CredentialsStudio({
                   required
                   value={winnerName}
                   onChange={(e) => setWinnerName(e.target.value)}
+                  placeholder="Full legal / award name"
                   className="w-full px-3 py-2 text-sm bg-[#FAF8F4] border border-[#D8CEBE] text-[#0E1726] rounded-sm"
                 />
               </div>
@@ -494,24 +712,46 @@ export function CredentialsStudio({
                 </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="award-title"
-                  className="block text-xs font-medium text-[#141311] mb-1"
-                >
-                  Distinction title
-                </label>
-                <select
-                  id="award-title"
-                  value={awardTitle}
-                  onChange={(e) => setAwardTitle(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-[#FAF8F4] border border-[#D8CEBE] text-[#0E1726] rounded-sm"
-                >
-                  <option value="Monthly Champion">Monthly Champion</option>
-                  <option value="National Finalist">National Finalist</option>
-                  <option value="Track Distinction Laureate">Track Distinction Laureate</option>
-                  <option value="Verified Contender">Verified Contender</option>
-                </select>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="award-title"
+                    className="block text-xs font-medium text-[#141311] mb-1"
+                  >
+                    Distinction title
+                  </label>
+                  <select
+                    id="award-title"
+                    value={awardTitle}
+                    onChange={(e) => setAwardTitle(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-[#FAF8F4] border border-[#D8CEBE] text-[#0E1726] rounded-sm"
+                  >
+                    <option value="Monthly Champion">Monthly Champion</option>
+                    <option value="Global Finalist">Global Finalist</option>
+                    <option value="Track Distinction Laureate">Track Distinction</option>
+                    <option value="Verified Contender">Verified Contender</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="badge-tier"
+                    className="block text-xs font-medium text-[#141311] mb-1"
+                  >
+                    Unlock Badge Tier
+                  </label>
+                  <select
+                    id="badge-tier"
+                    value={badgeTier}
+                    onChange={(e) => setBadgeTier(e.target.value as BadgeTier)}
+                    className="w-full px-3 py-2 text-xs bg-[#FAF8F4] border border-[#D8CEBE] text-[#0E1726] rounded-sm"
+                  >
+                    <option value="champion">Monthly Champion</option>
+                    <option value="finalist">Global Finalist</option>
+                    <option value="distinction">Track Distinction</option>
+                    <option value="contender">Verified Contender</option>
+                  </select>
+                </div>
               </div>
 
               <div>
@@ -570,12 +810,17 @@ export function CredentialsStudio({
                 </div>
               </div>
 
+              <p className="text-[11px] font-mono text-[#5E5850]">
+                Issuance Timestamp: {istStatus.formattedClock} IST
+              </p>
+
               <button
                 type="submit"
-                className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 text-xs font-semibold bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] transition-colors rounded-sm cursor-pointer"
+                disabled={issueBusy}
+                className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 text-xs font-semibold bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] transition-colors rounded-sm cursor-pointer disabled:opacity-60"
               >
                 <ShieldCheck className="w-4 h-4" />
-                {isAdmin ? 'Issue & Publish Credential' : 'Generate Preview Credential'}
+                {issueBusy ? 'Publishing…' : 'Issue & Unlock Credential'}
               </button>
 
               {studioNotice && (
@@ -584,64 +829,69 @@ export function CredentialsStudio({
                 </p>
               )}
 
-              {/* Export action bar */}
-              <div className="pt-3 border-t border-[#E5DFD5] space-y-2">
-                <p className="text-[11px] font-semibold text-[#5E5850]">
-                  High-Resolution Exports
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-2">
-                  {tab === 'certificate' ? (
-                    <>
+              {/* Admin Export Controls */}
+              {selectedRecord && (
+                <div className="pt-3 border-t border-[#E5DFD5] space-y-2">
+                  <p className="text-[11px] font-semibold text-[#5E5850]">
+                    Administrator Exports ({selectedRecord.id})
+                  </p>
+                  <div className="grid grid-cols-1 gap-2">
+                    {tab === 'certificate' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadCertPdf()}
+                          disabled={exportBusy === 'cert-pdf'}
+                          className="inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold border border-[#0E1726] text-[#0E1726] hover:bg-[#0E1726] hover:text-[#FAF8F4] transition-colors rounded-sm cursor-pointer disabled:opacity-60"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          {exportBusy === 'cert-pdf'
+                            ? 'Rendering PDF…'
+                            : 'Download Certificate PDF'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadCertPng()}
+                          disabled={exportBusy === 'cert-png'}
+                          className="inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold border border-[#D8CEBE] text-[#141311] hover:bg-[#F1EDE5] transition-colors rounded-sm cursor-pointer disabled:opacity-60"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          {exportBusy === 'cert-png'
+                            ? 'Rendering PNG…'
+                            : 'Download Certificate PNG'}
+                        </button>
+                      </>
+                    ) : (
                       <button
                         type="button"
-                        onClick={handleDownloadCertPdf}
-                        disabled={exportBusy === 'cert-pdf'}
+                        onClick={() => void handleDownloadLorPdf()}
+                        disabled={exportBusy === 'lor-pdf'}
                         className="inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold border border-[#0E1726] text-[#0E1726] hover:bg-[#0E1726] hover:text-[#FAF8F4] transition-colors rounded-sm cursor-pointer disabled:opacity-60"
                       >
                         <FileText className="w-3.5 h-3.5" />
-                        {exportBusy === 'cert-pdf'
-                          ? 'Rendering PDF…'
-                          : 'Download Certificate PDF'}
+                        {exportBusy === 'lor-pdf' ? 'Rendering LOR PDF…' : 'Download LOR PDF'}
                       </button>
-                      <button
-                        type="button"
-                        onClick={handleDownloadCertPng}
-                        disabled={exportBusy === 'cert-png'}
-                        className="inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold border border-[#D8CEBE] text-[#141311] hover:bg-[#F1EDE5] transition-colors rounded-sm cursor-pointer disabled:opacity-60"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        {exportBusy === 'cert-png'
-                          ? 'Rendering PNG…'
-                          : 'Download Certificate PNG'}
-                      </button>
-                    </>
-                  ) : (
+                    )}
+
                     <button
                       type="button"
-                      onClick={handleDownloadLorPdf}
-                      disabled={exportBusy === 'lor-pdf'}
-                      className="inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold border border-[#0E1726] text-[#0E1726] hover:bg-[#0E1726] hover:text-[#FAF8F4] transition-colors rounded-sm cursor-pointer disabled:opacity-60"
+                      onClick={() => window.print()}
+                      className="inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-medium text-[#5E5850] hover:text-[#0E1726] hover:bg-[#F1EDE5] transition-colors rounded-sm cursor-pointer"
                     >
-                      <FileText className="w-3.5 h-3.5" />
-                      {exportBusy === 'lor-pdf' ? 'Rendering LOR PDF…' : 'Download LOR PDF'}
+                      <Printer className="w-3.5 h-3.5" />
+                      Print Archival Sheet
                     </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-medium text-[#5E5850] hover:text-[#0E1726] hover:bg-[#F1EDE5] transition-colors rounded-sm cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    Print Archival Sheet
-                  </button>
+                  </div>
                 </div>
-              </div>
+              )}
             </form>
 
             {/* Live Archival Preview */}
             <div className="xl:col-span-8">
-              <CredentialPreview record={record} mode={tab} />
+              <CredentialPreview
+                record={selectedRecord ?? SPECIMEN_CREDENTIALS[0]}
+                mode={tab}
+              />
             </div>
           </div>
         )}

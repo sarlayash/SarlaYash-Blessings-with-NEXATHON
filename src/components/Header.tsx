@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { LogOut, Menu, X } from 'lucide-react';
+import type { BaseAccountSession } from '../domain/NexathonOOP';
 
 interface HeaderProps {
-  isSignedIn: boolean;
-  isAdmin: boolean;
+  session: BaseAccountSession;
   adminViewActive: boolean;
   onNavigate: (sectionId: string) => void;
   onAuthAction: () => void;
@@ -20,8 +20,7 @@ const NAV_LINKS = [
 ];
 
 export function Header({
-  isSignedIn,
-  isAdmin,
+  session,
   adminViewActive,
   onNavigate,
   onAuthAction,
@@ -35,13 +34,9 @@ export function Header({
     onNavigate(id);
   };
 
-  const primaryLabel = isAdmin
-    ? adminViewActive
-      ? 'Public Site'
-      : 'Admin Console'
-    : isSignedIn
-    ? 'My Portal'
-    : 'Sign in with Google';
+  const isSignedIn = session.isAuthenticated;
+  const isAdmin = session.canAccessAdminConsole();
+  const primaryLabel = session.getPrimaryActionLabel(adminViewActive);
 
   const handlePrimaryClick = () => {
     setMobileOpen(false);

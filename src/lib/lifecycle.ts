@@ -226,18 +226,42 @@ export async function evaluateLearnerAccount(user: User): Promise<LearnerStandin
       const snap = await getDoc(userRef);
       if (snap.exists()) {
         const data = snap.data() as Record<string, unknown>;
-        signupAtMs = Number(data.signupAtMs ?? nowMs);
-        paymentDeadlineMs = Number(data.paymentDeadlineMs ?? signupAtMs + TWENTY_FOUR_HOURS_MS);
+        signupAtMs =
+          typeof data.signupAtMs === 'number'
+            ? data.signupAtMs
+            : typeof data.lastSignInAtMs === 'number'
+            ? data.lastSignInAtMs
+            : nowMs;
+        paymentDeadlineMs =
+          typeof data.paymentDeadlineMs === 'number'
+            ? data.paymentDeadlineMs
+            : signupAtMs + TWENTY_FOUR_HOURS_MS;
         blocked = Boolean(data.blocked);
         blockedReason = data.blockedReason ? String(data.blockedReason) : '';
         blockedAtMs = data.blockedAtMs ? Number(data.blockedAtMs) : undefined;
+        // Backfill missing metadata for legacy user docs so Admin always sees them
+        if (typeof data.signupAtMs !== 'number' || typeof data.paymentDeadlineMs !== 'number') {
+          isNewSignup = false;
+          await setDoc(
+            userRef,
+            {
+              uid: user.uid,
+              email: (user.email ?? '').toLowerCase(),
+              displayName: user.displayName ?? data.displayName ?? user.email ?? '',
+              authProvider: 'google.com',
+              signupAtMs,
+              paymentDeadlineMs,
+            },
+            { merge: true }
+          );
+        }
       } else {
         isNewSignup = true;
         await setDoc(
           userRef,
           {
             uid: user.uid,
-            email: user.email ?? '',
+            email: (user.email ?? '').toLowerCase(),
             displayName: user.displayName ?? '',
             authProvider: 'google.com',
             signupAtMs,
@@ -410,29 +434,85 @@ export async function fetchLearnerStandingsAdmin(): Promise<LearnerStanding[]> {
   const db = getFirestoreDb();
   if (!db) return [];
   try {
-    const snap = await getDocs(
-      query(collection(db, 'users'), orderBy('signupAtMs', 'desc'), limit(200))
-    );
-    return snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      const signupAtMs = Number(data.signupAtMs ?? Date.now());
-      const paymentDeadlineMs = Number(data.paymentDeadlineMs ?? signupAtMs + TWENTY_FOUR_HOURS_MS);
-      const email = String(data.email ?? '');
+    // Query WITHOUT orderBy so Firestore NEVER silently drops docs missing signupAtMs!
+    const [usersSnap, regsSnap] = await Promise.allSettled([
+      getDocs(query(collection(db, 'users'), limit(500))),
+      getDocs(query(collection(db, 'registrations'), limit(500))),
+    ]);
+
+    const regByUid = new Map<string, { submitted: boolean; confirmed: boolean; email: string; name: string; submittedAtMs: number }>();
+    if (regsSnap.status === 'fulfilled') {
+      regsSnap.value.docs.forEach((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const uid = String(data.uid ?? '');
+        if (!uid) return;
+        const prev = regByUid.get(uid);
+        const confirmed = String(data.paymentStatus ?? '') === 'confirmed';
+        regByUid.set(uid, {
+          submitted: true,
+          confirmed: Boolean(prev?.confirmed || confirmed),
+          email: String(data.email ?? prev?.email ?? '').toLowerCase(),
+          name: String(data.fullName ?? prev?.name ?? ''),
+          submittedAtMs:
+            typeof data.submittedAtMs === 'number'
+              ? data.submittedAtMs
+              : prev?.submittedAtMs ?? Date.now(),
+        });
+      });
+    }
+
+    const byUid = new Map<string, LearnerStanding>();
+    if (usersSnap.status === 'fulfilled') {
+      usersSnap.value.docs.forEach((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const regInfo = regByUid.get(d.id);
+        const signupAtMs =
+          typeof data.signupAtMs === 'number'
+            ? data.signupAtMs
+            : typeof data.lastSignInAtMs === 'number'
+            ? data.lastSignInAtMs
+            : regInfo?.submittedAtMs ?? Date.now();
+        const paymentDeadlineMs =
+          typeof data.paymentDeadlineMs === 'number'
+            ? data.paymentDeadlineMs
+            : signupAtMs + TWENTY_FOUR_HOURS_MS;
+        const email = String(data.email ?? regInfo?.email ?? '').toLowerCase();
+        const base = {
+          uid: d.id,
+          email,
+          displayName: String(data.displayName ?? regInfo?.name ?? email ?? 'Google User'),
+          signupAtMs,
+          paymentDeadlineMs,
+          hasSubmittedPayment: Boolean(data.hasSubmittedPayment || regInfo?.submitted),
+          paymentConfirmed: Boolean(data.paymentConfirmed || regInfo?.confirmed),
+          blocked: Boolean(data.blocked),
+          blockedReason: data.blockedReason ? String(data.blockedReason) : undefined,
+          blockedAtMs: data.blockedAtMs ? Number(data.blockedAtMs) : undefined,
+          isExemptAdmin: email === CHAMPIONSHIP_CONFIG.adminEmail.toLowerCase(),
+        };
+        byUid.set(d.id, { ...base, ...buildStatusLabel(base) });
+      });
+    }
+
+    // Merge any registrations whose user doc wasn't returned yet
+    regByUid.forEach((reg, uid) => {
+      if (byUid.has(uid)) return;
+      const signupAtMs = reg.submittedAtMs;
       const base = {
-        uid: d.id,
-        email,
-        displayName: String(data.displayName ?? email),
+        uid,
+        email: reg.email,
+        displayName: reg.name || reg.email || 'Google User',
         signupAtMs,
-        paymentDeadlineMs,
-        hasSubmittedPayment: Boolean(data.hasSubmittedPayment),
-        paymentConfirmed: Boolean(data.paymentConfirmed),
-        blocked: Boolean(data.blocked),
-        blockedReason: data.blockedReason ? String(data.blockedReason) : undefined,
-        blockedAtMs: data.blockedAtMs ? Number(data.blockedAtMs) : undefined,
-        isExemptAdmin: email.toLowerCase() === CHAMPIONSHIP_CONFIG.adminEmail,
+        paymentDeadlineMs: signupAtMs + TWENTY_FOUR_HOURS_MS,
+        hasSubmittedPayment: true,
+        paymentConfirmed: reg.confirmed,
+        blocked: false,
+        isExemptAdmin: reg.email === CHAMPIONSHIP_CONFIG.adminEmail.toLowerCase(),
       };
-      return { ...base, ...buildStatusLabel(base) };
+      byUid.set(uid, { ...base, ...buildStatusLabel(base) });
     });
+
+    return Array.from(byUid.values()).sort((a, b) => b.signupAtMs - a.signupAtMs);
   } catch {
     return [];
   }

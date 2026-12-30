@@ -767,6 +767,60 @@ export function AdminDashboard({
         {/* TAB 1: OVERVIEW & ANALYTICS */}
         {tab === 'overview' && (
           <div className="space-y-8">
+            {/* Live All Google Sign-Ups Breakdown (Paid & Unpaid) */}
+            <div className="bg-[#FFFFFF] border border-[#C9A24B]/50 p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5DFD5] pb-3">
+                <div>
+                  <h2 className="font-serif text-2xl font-semibold text-[#0E1726]">
+                    All Google Sign-Ups (Paid &amp; Unpaid)
+                  </h2>
+                  <p className="text-xs text-[#5E5850]">
+                    Every verified Google account appears here immediately upon sign-in, whether
+                    payment has been submitted or not.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('learners')}
+                  className="px-4 py-2 text-xs font-semibold bg-[#0E1726] text-white hover:bg-[#1E3A5F] rounded-sm cursor-pointer whitespace-nowrap"
+                >
+                  Open 24h Learners Ledger
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
+                <div className="p-3 bg-[#FAF8F4] border border-[#E5DFD5]">
+                  <p className="text-[#5E5850]">Total Sign-Ups</p>
+                  <p className="font-mono text-xl font-semibold text-[#0E1726] tabular-nums mt-0.5">
+                    {learners.filter((l) => !l.isExemptAdmin).length}
+                  </p>
+                </div>
+                <div className="p-3 bg-[#FAF8F4] border border-[#E5DFD5]">
+                  <p className="text-[#5E5850]">Unpaid (24h Active)</p>
+                  <p className="font-mono text-xl font-semibold text-[#8A611C] tabular-nums mt-0.5">
+                    {learners.filter((l) => l.statusLabel === 'unpaid_active').length}
+                  </p>
+                </div>
+                <div className="p-3 bg-[#FAF8F4] border border-[#E5DFD5]">
+                  <p className="text-[#5E5850]">Payment Submitted</p>
+                  <p className="font-mono text-xl font-semibold text-[#1E3A5F] tabular-nums mt-0.5">
+                    {learners.filter((l) => l.statusLabel === 'pending_review').length}
+                  </p>
+                </div>
+                <div className="p-3 bg-[#FAF8F4] border border-[#E5DFD5]">
+                  <p className="text-[#5E5850]">Confirmed Paid</p>
+                  <p className="font-mono text-xl font-semibold text-[#1E5631] tabular-nums mt-0.5">
+                    {learners.filter((l) => l.statusLabel === 'confirmed').length}
+                  </p>
+                </div>
+                <div className="p-3 bg-[#FAF8F4] border border-[#E5DFD5]">
+                  <p className="text-[#5E5850]">Blocked (24h Unpaid)</p>
+                  <p className="font-mono text-xl font-semibold text-[#8B261D] tabular-nums mt-0.5">
+                    {learners.filter((l) => l.statusLabel === 'blocked').length}
+                  </p>
+                </div>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
               <div className="lg:col-span-7 bg-[#FFFFFF] border border-[#E5DFD5] p-6 space-y-5">
                 <div className="flex items-center justify-between border-b border-[#E5DFD5] pb-3">

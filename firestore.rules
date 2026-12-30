@@ -19,8 +19,18 @@ service cloud.firestore {
     // Participant private profiles, 24h payment deadlines, blocking state & sessions
     match /users/{uid} {
       allow read: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);
-      allow create: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);
-      allow update: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);
+      allow create: if isAdmin() || (
+        isGoogleAuth()
+        && request.auth.uid == uid
+        && (!('paymentConfirmed' in request.resource.data) || request.resource.data.paymentConfirmed == false)
+        && (!('blocked' in request.resource.data) || request.resource.data.blocked == false)
+      );
+      allow update: if isAdmin() || (
+        isGoogleAuth()
+        && request.auth.uid == uid
+        && (resource.data.blocked != true || request.resource.data.blocked == true)
+        && (!('paymentConfirmed' in request.resource.data) || request.resource.data.paymentConfirmed == resource.data.paymentConfirmed)
+      );
 
       match /sessions/{sessionId} {
         allow read: if isAdmin() || (isGoogleAuth() && request.auth.uid == uid);

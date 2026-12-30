@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CHAMPIONSHIP_CONFIG, type CredentialRecord } from '../data/championship';
+import { RoyalTimeService } from '../domain/NexathonOOP';
 import { generateVerificationQrDataUrl } from '../lib/exporters';
 
 interface CredentialPreviewProps {
@@ -9,6 +10,8 @@ interface CredentialPreviewProps {
 
 export function CredentialPreview({ record, mode }: CredentialPreviewProps) {
   const [qrUrl, setQrUrl] = useState<string>('');
+  const issuedStamp =
+    record.issuedAtDisplay ?? `${RoyalTimeService.formatFullDateTime()} IST`;
 
   useEffect(() => {
     let active = true;
@@ -54,8 +57,10 @@ export function CredentialPreview({ record, mode }: CredentialPreviewProps) {
 
         <div className="px-8 sm:px-12 py-10 space-y-6 text-[#2B2825]">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[#5E5850] pb-4 border-b border-[#E5DFD5]">
-            <span>Issued: {record.date}</span>
-            <span>{record.edition} · Monthly Grant {record.prizeAmount}</span>
+            <span>Issued (IST): {issuedStamp}</span>
+            <span>
+              Event: {record.date} · {record.edition} · {record.prizeAmount}
+            </span>
           </div>
 
           <h4 className="font-serif text-2xl font-semibold text-[#0E1726]">
@@ -235,10 +240,18 @@ export function CredentialPreview({ record, mode }: CredentialPreviewProps) {
             <div>
               <dt className="text-[11px] font-medium text-[#8A611C]">Standing</dt>
               <dd className="text-sm font-mono font-medium text-[#0E1726] mt-1">
-                {record.status === 'valid' ? 'Authentic' : 'Revoked'}
+                {record.source === 'specimen'
+                  ? 'Specimen'
+                  : record.status === 'valid'
+                  ? 'Authentic'
+                  : 'Revoked'}
               </dd>
             </div>
           </dl>
+
+          <p className="text-[11px] font-mono text-[#5E5850]">
+            Issued Timestamp (IST): <span className="text-[#0E1726]">{issuedStamp}</span>
+          </p>
 
           {/* Footer Signature + Emblem + QR */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-8 max-w-3xl mx-auto pt-4">

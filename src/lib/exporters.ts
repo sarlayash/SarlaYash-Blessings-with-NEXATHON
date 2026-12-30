@@ -5,6 +5,7 @@ import {
   type CredentialRecord,
   type OfficialBadge,
 } from '../data/championship';
+import { RoyalTimeService } from '../domain/NexathonOOP';
 
 export async function generateVerificationQrDataUrl(credentialId: string): Promise<string> {
   const baseUrl =
@@ -244,6 +245,9 @@ export async function renderCertificateCanvas(record: CredentialRecord): Promise
   ctx.lineTo(width - 220, specY + 116);
   ctx.stroke();
 
+  const issuedStamp =
+    record.issuedAtDisplay || `${RoyalTimeService.formatFullDateTime()} IST`;
+
   const columns = [
     { label: 'FINAL SCORE', value: record.score },
     { label: 'MONTHLY AWARD', value: record.prizeAmount },
@@ -261,6 +265,12 @@ export async function renderCertificateCanvas(record: CredentialRecord): Promise
     ctx.font = '500 28px "IBM Plex Mono", monospace';
     ctx.fillText(col.value, cx, specY + 86);
   });
+
+  // Real issuance date & time stamp (IST)
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#5E5850';
+  ctx.font = '500 20px "IBM Plex Mono", monospace';
+  ctx.fillText(`ISSUED TIMESTAMP: ${issuedStamp}`, width / 2, specY + 162);
 
   // Bottom footer: Signature | Seal | QR Verification
   const footY = 1235;
@@ -394,9 +404,14 @@ export async function renderLorCanvas(record: CredentialRecord): Promise<HTMLCan
   const contentW = width - marginX * 2;
   let y = 430;
 
+  const lorIssuedStamp =
+    record.issuedAtDisplay || `${RoyalTimeService.formatFullDateTime()} IST`;
   ctx.fillStyle = '#5E5850';
-  ctx.font = '500 24px "IBM Plex Mono", monospace';
-  ctx.fillText(`DATE OF ISSUE: ${record.date}`, marginX, y);
+  ctx.font = '500 22px "IBM Plex Mono", monospace';
+  ctx.fillText(`ISSUED (IST): ${lorIssuedStamp}`, marginX, y);
+  ctx.textAlign = 'right';
+  ctx.fillText(`EVENT DATE: ${record.date}`, width - marginX, y);
+  ctx.textAlign = 'left';
   y += 96;
 
   ctx.fillStyle = '#0E1726';
@@ -606,11 +621,17 @@ export async function downloadBannerPng(): Promise<void> {
   ctx.fillStyle = '#C9C0B1';
   ctx.font = '400 18px "IBM Plex Mono", monospace';
   ctx.fillText('QR-VERIFIED CERTIFICATE  ·  LETTER OF RECOGNITION  ·  OFFICIAL DIGITAL BADGE', 102, 816);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#E8CE82';
+  ctx.fillText(`${RoyalTimeService.formatFullDateTime()} IST`, width - 102, 816);
 
   triggerDownload(canvas.toDataURL('image/png'), 'nexathon-11000-championship-banner.png');
 }
 
-export async function downloadBadgePng(badge: OfficialBadge): Promise<void> {
+export async function downloadBadgePng(
+  badge: OfficialBadge,
+  issuedAtDisplay?: string
+): Promise<void> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     await document.fonts.ready;
   }
@@ -687,9 +708,13 @@ export async function downloadBadgePng(badge: OfficialBadge): Promise<void> {
   ctx.font = '500 28px "IBM Plex Mono", monospace';
   ctx.fillText(badge.subtitle.toUpperCase(), cx, cy + 186);
 
+  const badgeStamp = issuedAtDisplay || `${RoyalTimeService.formatFullDateTime()} IST`;
   ctx.fillStyle = '#C9C0B1';
-  ctx.font = '500 20px "IBM Plex Mono", monospace';
-  ctx.fillText('POWERED BY KAPIL  ·  EST. 2027', cx, cy + 258);
+  ctx.font = '500 18px "IBM Plex Mono", monospace';
+  ctx.fillText('POWERED BY KAPIL  ·  EST. 2027', cx, cy + 242);
+  ctx.fillStyle = '#E8CE82';
+  ctx.font = '500 16px "IBM Plex Mono", monospace';
+  ctx.fillText(`ISSUED: ${badgeStamp}`, cx, cy + 278);
 
   triggerDownload(canvas.toDataURL('image/png'), `nexathon-badge-${badge.id}.png`);
 }

@@ -160,9 +160,9 @@ export function HeroSection({
           </div>
 
           <div className="py-5 sm:pl-6">
-            <p className="text-xs text-[#5E5850]">India Standard Time</p>
+            <p className="text-xs font-medium text-[#8A611C]">Live Date &amp; Time (IST)</p>
             <p className="mt-1 font-mono text-sm font-medium text-[#0E1726] tabular-nums">
-              {istStatus.formattedClock}
+              {istStatus.formattedClock} IST
             </p>
             <p className="mt-0.5 text-xs font-medium text-[#1E3A5F]">
               {istStatus.statusLabel}
