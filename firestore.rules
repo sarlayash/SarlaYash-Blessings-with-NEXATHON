@@ -19,19 +19,29 @@ service cloud.firestore {
     function isValidNonAdminNotification(data) {
       return data.recipientUid is string
         && data.title is string
+        && data.title.size() > 0
         && data.title.size() <= 160
         && data.body is string
+        && data.body.size() > 0
         && data.body.size() <= 600
         && data.read == false
+        && (!('createdAtMs' in data) || data.createdAtMs is number)
         && (
           (
             data.recipientUid == request.auth.uid
             && data.kind in ['welcome', 'reminder', 'warning', 'blocked', 'payment', 'test']
+            && (
+              !('recipientEmail' in data)
+              || data.recipientEmail == ''
+              || data.recipientEmail.lower() == request.auth.token.email.lower()
+            )
           )
           ||
           (
             data.recipientUid == 'ADMIN'
             && data.kind in ['admin_alert', 'payment']
+            && (!('recipientEmail' in data) || data.recipientEmail.lower() == 'kapilnarula27july@gmail.com')
+            && (!('smsPreview' in data) || data.smsPreview == false)
           )
         );
     }
@@ -45,9 +55,12 @@ service cloud.firestore {
         && request.auth.uid == uid
         && (!('role' in request.resource.data) || request.resource.data.role == 'participant')
         && (!('email' in request.resource.data) || request.resource.data.email.lower() == request.auth.token.email.lower())
+        && (!('displayName' in request.resource.data) || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 120))
         && (!('paymentConfirmed' in request.resource.data) || request.resource.data.paymentConfirmed == false)
         && (!('blocked' in request.resource.data) || request.resource.data.blocked == false)
         && request.resource.data.signupAtMs is number
+        && request.resource.data.signupAtMs >= request.time.toMillis() - 300000
+        && request.resource.data.signupAtMs <= request.time.toMillis() + 300000
         && request.resource.data.paymentDeadlineMs == request.resource.data.signupAtMs + 86400000
       );
 
@@ -58,6 +71,13 @@ service cloud.firestore {
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'role', 'paymentConfirmed', 'uid', 'email'
         ]))
+        && (!('displayName' in request.resource.data) || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 120))
+        // Prevent reverting submitted payment status from true back to false
+        && (
+          !('hasSubmittedPayment' in resource.data)
+          || resource.data.hasSubmittedPayment != true
+          || request.resource.data.hasSubmittedPayment == true
+        )
         // Deadlines cannot be tampered with once initialized (allow one-time backfill on legacy docs)
         && (
           !('signupAtMs' in resource.data)
@@ -69,9 +89,18 @@ service cloud.firestore {
         )
         // Non-admin can never un-block themselves; self-block allowed only after deadline expires
         && (
-          request.resource.data.blocked == resource.data.blocked
+          (
+            !('blocked' in resource.data)
+            && (!('blocked' in request.resource.data) || request.resource.data.blocked == false)
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['blockedReason', 'blockedAtMs'])
+          )
           || (
-            resource.data.blocked != true
+            ('blocked' in resource.data)
+            && request.resource.data.blocked == resource.data.blocked
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['blockedReason', 'blockedAtMs'])
+          )
+          || (
+            (!('blocked' in resource.data) || resource.data.blocked != true)
             && request.resource.data.blocked == true
             && ('paymentDeadlineMs' in resource.data)
             && request.time.toMillis() >= resource.data.paymentDeadlineMs
@@ -90,15 +119,59 @@ service cloud.firestore {
       }
     }
 
+    // Privacy-preserving global UTR uniqueness lock (prevents duplicate/reused UTRs across accounts)
+    match /utr_claims/{utr} {
+      allow read: if isAdmin() || (isGoogleAuth() && resource.data.uid == request.auth.uid);
+      allow create: if isGoogleAuth()
+        && !exists(/databases/$(database)/documents/utr_claims/$(utr))
+        && (utr.matches('^[0-9]{12}$') || utr.matches('^[A-Z0-9]{16,22}$'))
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.editionId is string
+        && request.resource.data.editionId.size() <= 64
+        && request.resource.data.claimedAtMs is number
+        && request.resource.data.claimedAtMs >= request.time.toMillis() - 300000
+        && request.resource.data.claimedAtMs <= request.time.toMillis() + 300000;
+      allow update, delete: if isAdmin();
+    }
+
     // Registrations (scalable to 5,000+ per edition via cursor pagination)
     match /registrations/{regId} {
       allow create: if isGoogleAuth()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.email.lower() == request.auth.token.email.lower()
+        && request.resource.data.authProvider == 'google.com'
         && request.resource.data.paymentStatus == 'pending_verification'
+        && request.resource.data.disqualified == false
+        && !request.resource.data.keys().hasAny(['verifiedBy', 'adminNote', 'score', 'receiptNumber', 'verifiedAt', 'verifiedAtMs', 'verifiedAtDisplay', 'updatedAt', 'updatedAtMs'])
+        && request.resource.data.fee is number
+        && request.resource.data.fee >= 1
+        && request.resource.data.fee <= 100000
+        && request.resource.data.submittedAtMs is number
+        && request.resource.data.submittedAtMs >= request.time.toMillis() - 300000
+        && request.resource.data.submittedAtMs <= request.time.toMillis() + 300000
         && request.resource.data.utr is string
-        && request.resource.data.utr.size() >= 6
-        && request.resource.data.utr.size() <= 40;
+        && (request.resource.data.utr.matches('^[0-9]{12}$') || request.resource.data.utr.matches('^[A-Z0-9]{16,22}$'))
+        && existsAfter(/databases/$(database)/documents/utr_claims/$(request.resource.data.utr))
+        && getAfter(/databases/$(database)/documents/utr_claims/$(request.resource.data.utr)).data.uid == request.auth.uid
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() >= 1
+        && request.resource.data.fullName.size() <= 120
+        && request.resource.data.mobile is string
+        && request.resource.data.mobile.size() <= 24
+        && request.resource.data.country is string
+        && request.resource.data.country.size() <= 80
+        && request.resource.data.institution is string
+        && request.resource.data.institution.size() <= 160
+        && request.resource.data.track is string
+        && request.resource.data.track.size() <= 120
+        && request.resource.data.educationLevel is string
+        && request.resource.data.educationLevel.size() <= 80
+        && request.resource.data.editionId is string
+        && request.resource.data.editionId.size() <= 64
+        && request.resource.data.edition is string
+        && request.resource.data.edition.size() <= 80
+        && (!('receiptFileName' in request.resource.data) || (request.resource.data.receiptFileName is string && request.resource.data.receiptFileName.size() <= 120))
+        && (!('receiptSizeBytes' in request.resource.data) || (request.resource.data.receiptSizeBytes is number && request.resource.data.receiptSizeBytes >= 0 && request.resource.data.receiptSizeBytes <= 2097152));
       allow read: if isAdmin() || (isGoogleAuth() && resource.data.uid == request.auth.uid);
       allow update, delete: if isAdmin();
     }
@@ -138,7 +211,7 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Full activity & audit log (immutable, validated actor identity)
+    // Full activity & audit log (immutable, validated actor identity & bounded fields)
     match /audit_logs/{logId} {
       allow read: if isAdmin();
       allow create: if isAdmin() || (
@@ -146,6 +219,10 @@ service cloud.firestore {
         && request.resource.data.actorEmail is string
         && request.resource.data.actorEmail.lower() == request.auth.token.email.lower()
         && request.resource.data.actorRole == 'participant'
+        && request.resource.data.action is string
+        && request.resource.data.action.size() <= 64
+        && request.resource.data.target is string
+        && request.resource.data.target.size() <= 128
         && request.resource.data.details is string
         && request.resource.data.details.size() <= 400
       );

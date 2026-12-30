@@ -12,6 +12,7 @@ import { AccountSessionFactory } from './domain/NexathonOOP';
 import {
   fetchEditions,
   fetchParticipantIssuedCredentials,
+  sanitizeSerialId,
   signInWithGoogleAccount,
   signOutAccount,
   subscribeToAuth,
@@ -60,11 +61,13 @@ export default function App() {
   });
   const [initialVerifyId] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
-    return new URLSearchParams(window.location.search).get('verify') ?? '';
+    return sanitizeSerialId(new URLSearchParams(window.location.search).get('verify') ?? '');
   });
   const [curtainMode, setCurtainMode] = useState<CurtainMode>(() => {
     if (typeof window === 'undefined') return null;
-    const hasVerify = Boolean(new URLSearchParams(window.location.search).get('verify'));
+    const hasVerify = Boolean(
+      sanitizeSerialId(new URLSearchParams(window.location.search).get('verify') ?? '')
+    );
     if (hasVerify) return null;
     try {
       if (window.sessionStorage.getItem('nexathon_curtain_seen') === '1') {

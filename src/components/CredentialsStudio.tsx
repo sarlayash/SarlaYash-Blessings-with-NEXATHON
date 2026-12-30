@@ -31,6 +31,7 @@ import {
 import {
   lookupRecognitionFromFirebase,
   publishRecognitionToFirebase,
+  sanitizeSerialId,
 } from '../lib/firebase';
 import {
   fetchLearnerStandingsAdmin,
@@ -126,8 +127,9 @@ export function CredentialsStudio({
   };
 
   const runVerificationLookup = async (idToCheck: string) => {
-    const cleanId = idToCheck.trim();
+    const cleanId = sanitizeSerialId(idToCheck);
     if (!cleanId) return;
+    setVerifyInput(cleanId);
     setVerifyBusy(true);
     setVerifySearched(false);
 
@@ -168,7 +170,16 @@ export function CredentialsStudio({
     try {
       const nowMs = Date.now();
       const issuedAtDisplay = `${RoyalTimeService.formatFullDateTime(nowMs)} IST`;
-      const serialSuffix = Math.random().toString(36).slice(2, 8).toUpperCase();
+      const alphabet = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+      const bytes = new Uint8Array(8);
+      if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+        crypto.getRandomValues(bytes);
+      } else {
+        for (let i = 0; i < bytes.length; i++) {
+          bytes[i] = Math.floor(Math.random() * 256);
+        }
+      }
+      const serialSuffix = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
       const year = new Date(nowMs).getFullYear();
 
       const newRecord: CredentialRecord = {
@@ -447,7 +458,9 @@ export function CredentialsStudio({
                       <button
                         type="button"
                         onClick={() => {
-                          setSelectedRecord(verifyResult);
+                          const owned =
+                            issuedCredentials.find((c) => c.id === verifyResult.id) ?? verifyResult;
+                          setSelectedRecord(owned);
                           setTab('certificate');
                         }}
                         className="px-4 py-2 text-xs font-semibold bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] transition-colors rounded-sm cursor-pointer"
@@ -457,7 +470,9 @@ export function CredentialsStudio({
                       <button
                         type="button"
                         onClick={() => {
-                          setSelectedRecord(verifyResult);
+                          const owned =
+                            issuedCredentials.find((c) => c.id === verifyResult.id) ?? verifyResult;
+                          setSelectedRecord(owned);
                           setTab('lor');
                         }}
                         className="px-4 py-2 text-xs font-semibold border border-[#0E1726]/25 text-[#0E1726] hover:bg-[#F1EDE5] transition-colors rounded-sm cursor-pointer"

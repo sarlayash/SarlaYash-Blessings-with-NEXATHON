@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Check, Copy, Lock, LogOut } from 'lucide-react';
+import { Check, Copy, Download, Lock, LogOut } from 'lucide-react';
 import {
   CHAMPIONSHIP_CONFIG,
   CHAMPIONSHIP_TRACKS,
@@ -26,6 +26,8 @@ import {
   type InAppNotification,
   type LearnerStanding,
 } from '../lib/lifecycle';
+import { downloadPaymentReceiptPdf } from '../lib/exporters';
+import { validateOptionalScreenshot, validateUtr } from '../lib/utr';
 import { NotificationsCenter } from './NotificationsCenter';
 
 interface RegistrationPortalProps {
@@ -179,14 +181,22 @@ export function RegistrationPortal({
       setReceiptSizeBytes(undefined);
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
+    const check = validateOptionalScreenshot({
+      name: file.name,
+      type: file.type,
+      size: file.size,
+    });
+    if (!check.valid) {
       setRegMessage({
         type: 'error',
-        text: 'Receipt image must be 2 MB or smaller.',
+        text: check.error ?? 'Optional screenshot must be PNG, JPG, or WEBP (max 2 MB).',
       });
       e.target.value = '';
+      setReceiptFileName('');
+      setReceiptSizeBytes(undefined);
       return;
     }
+    setRegMessage(null);
     setReceiptFileName(file.name);
     setReceiptSizeBytes(file.size);
   };
@@ -220,10 +230,11 @@ export function RegistrationPortal({
       return;
     }
 
-    if (utr.trim().length < 6) {
+    const utrCheck = validateUtr(utr);
+    if (!utrCheck.valid) {
       setRegMessage({
         type: 'error',
-        text: 'Enter a valid UPI UTR / transaction reference number (minimum 6 characters).',
+        text: utrCheck.reason ?? 'Enter a valid 12-digit UPI UTR transaction reference.',
       });
       return;
     }
@@ -237,7 +248,7 @@ export function RegistrationPortal({
         institution: institution.trim(),
         track,
         educationLevel,
-        utr: utr.trim().toUpperCase(),
+        utr: utrCheck.normalized,
         receiptFileName: receiptFileName || undefined,
         receiptSizeBytes,
         editionId: activeEdition?.id ?? 'nexathon-2027-01',
@@ -728,24 +739,40 @@ export function RegistrationPortal({
                       htmlFor="reg-utr"
                       className="block text-xs font-semibold text-[#141311] mb-1.5"
                     >
-                      UPI UTR / transaction reference
+                      UPI UTR / transaction reference (Required)
                     </label>
                     <input
                       id="reg-utr"
                       type="text"
                       required
+                      maxLength={24}
                       value={utr}
                       onChange={(e) => setUtr(e.target.value)}
-                      placeholder="e.g. 701234567890"
+                      placeholder="12-digit UPI UTR (e.g. 436528194027)"
                       className="w-full px-3.5 py-2.5 text-sm font-mono bg-[#FFFFFF] border border-[#D8CEBE] rounded-sm"
                     />
+                    <p
+                      className={`mt-1 text-[11px] leading-snug ${
+                        utr.trim().length === 0
+                          ? 'text-[#5E5850]'
+                          : validateUtr(utr).valid
+                          ? 'text-[#1E5631]'
+                          : 'text-[#8B261D]'
+                      }`}
+                    >
+                      {utr.trim().length === 0
+                        ? '12-digit numeric UPI UTR (or 16–22 char IMPS/NEFT). Fake or duplicate references are blocked.'
+                        : validateUtr(utr).valid
+                        ? `Valid ${validateUtr(utr).rail} reference format — duplicate check runs on submit.`
+                        : validateUtr(utr).reason}
+                    </p>
                   </div>
                   <div>
                     <label
                       htmlFor="reg-receipt"
                       className="block text-xs font-semibold text-[#141311] mb-1.5"
                     >
-                      Receipt image metadata (max 2 MB)
+                      Payment screenshot (Optional · max 2 MB)
                     </label>
                     <input
                       id="reg-receipt"
@@ -754,6 +781,11 @@ export function RegistrationPortal({
                       onChange={handleReceiptChange}
                       className="w-full text-xs text-[#5E5850] file:mr-3 file:py-2 file:px-3 file:border file:border-[#D8CEBE] file:bg-[#FFFFFF] file:text-xs file:font-semibold file:text-[#0E1726] file:cursor-pointer"
                     />
+                    <p className="mt-1 text-[11px] text-[#5E5850]">
+                      {receiptFileName
+                        ? `Selected: ${receiptFileName}`
+                        : 'Optional — you can submit with your valid UTR alone.'}
+                    </p>
                   </div>
                 </div>
 
@@ -837,11 +869,17 @@ export function RegistrationPortal({
                       <p className="font-mono text-[#5E5850]">
                         UTR: {reg.utr} · {reg.country} · Ref {reg.id}
                       </p>
+                      {reg.receiptNumber && (
+                        <p className="font-mono text-[#1E5631]">
+                          Official Receipt: {reg.receiptNumber}
+                          {reg.verifiedAtDisplay ? ` · Verified ${reg.verifiedAtDisplay}` : ''}
+                        </p>
+                      )}
                       {reg.adminNote && (
                         <p className="text-[#1E3A5F]">Note: {reg.adminNote}</p>
                       )}
                     </div>
-                    <div className="text-left sm:text-right font-mono">
+                    <div className="text-left sm:text-right font-mono space-y-1.5">
                       <p
                         className={`font-semibold ${
                           reg.paymentStatus === 'confirmed'
@@ -853,7 +891,17 @@ export function RegistrationPortal({
                       >
                         {reg.paymentStatus.replace('_', ' ').toUpperCase()}
                       </p>
-                      <p className="text-[#5E5850] mt-0.5">Score: {reg.score || 'Pending'}</p>
+                      <p className="text-[#5E5850]">Score: {reg.score || 'Pending'}</p>
+                      {reg.paymentStatus === 'confirmed' && (
+                        <button
+                          type="button"
+                          onClick={() => void downloadPaymentReceiptPdf(reg)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-sans font-semibold bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] rounded-sm cursor-pointer"
+                        >
+                          <Download className="w-3 h-3" />
+                          Download Receipt PDF
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}

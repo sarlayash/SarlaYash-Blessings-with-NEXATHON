@@ -48,6 +48,7 @@ import {
   type InAppNotification,
   type LearnerStanding,
 } from '../lib/lifecycle';
+import { validateUtr } from '../lib/utr';
 import { NotificationsCenter } from './NotificationsCenter';
 import { OfficialBadgeMark } from './OfficialBadgeMark';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -188,8 +189,12 @@ export function MobileAppView({
       setRegMsg({ ok: false, text: 'Please accept competition rules first.' });
       return;
     }
-    if (utr.trim().length < 6) {
-      setRegMsg({ ok: false, text: 'Enter a valid UTR (at least 6 characters).' });
+    const utrCheck = validateUtr(utr);
+    if (!utrCheck.valid) {
+      setRegMsg({
+        ok: false,
+        text: utrCheck.reason ?? 'Enter a valid 12-digit UPI UTR reference.',
+      });
       return;
     }
 
@@ -202,7 +207,7 @@ export function MobileAppView({
         institution: '',
         track,
         educationLevel: 'College / University',
-        utr: utr.trim().toUpperCase(),
+        utr: utrCheck.normalized,
         editionId: openEdition?.id ?? 'nexathon-2027-01',
         edition: openEdition?.name ?? CHAMPIONSHIP_CONFIG.edition,
         fee: openEdition?.entryFee ?? CHAMPIONSHIP_CONFIG.registrationFee,
@@ -214,11 +219,11 @@ export function MobileAppView({
         await notifyAdminPaymentSubmitted(
           currentUser,
           openEdition?.name ?? CHAMPIONSHIP_CONFIG.edition,
-          utr.trim().toUpperCase()
+          utrCheck.normalized
         );
         setRegMsg({
           ok: true,
-          text: `Payment reference ${utr.trim().toUpperCase()} submitted. Your 24-hour auto-block timer is now paused for verification.`,
+          text: `Payment reference ${utrCheck.normalized} submitted (no screenshot required). Your 24-hour auto-block timer is paused pending Admin verification.`,
         });
         setUtr('');
         onRefreshStanding();
@@ -521,11 +526,27 @@ export function MobileAppView({
                 </select>
                 <input
                   required
-                  placeholder="UPI UTR reference"
+                  maxLength={24}
+                  placeholder="12-digit UPI UTR (e.g. 436528194027)"
                   value={utr}
                   onChange={(e) => setUtr(e.target.value)}
                   className={`${inputCls} font-mono`}
                 />
+                <p
+                  className={`text-[11px] leading-snug ${
+                    utr.trim().length === 0
+                      ? mutedCls
+                      : validateUtr(utr).valid
+                      ? 'text-[#1E5631]'
+                      : 'text-[#8B261D]'
+                  }`}
+                >
+                  {utr.trim().length === 0
+                    ? 'Screenshot optional — valid 12-digit UPI UTR alone works. Fake/duplicate UTRs are blocked.'
+                    : validateUtr(utr).valid
+                    ? `Valid ${validateUtr(utr).rail} format.`
+                    : validateUtr(utr).reason}
+                </p>
                 <label className="flex items-start gap-3 text-xs leading-relaxed py-1">
                   <input
                     type="checkbox"

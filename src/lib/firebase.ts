@@ -27,6 +27,7 @@ import {
   startAfter,
   getCountFromServer,
   serverTimestamp,
+  writeBatch,
   type Firestore,
   type DocumentSnapshot,
   type QueryConstraint,
@@ -40,6 +41,7 @@ import {
   type PaymentStatus,
 } from '../data/championship';
 import { RoyalTimeService } from '../domain/NexathonOOP';
+import { generateReceiptNumber, validateUtr } from './utr';
 
 // Client Firebase configuration (Google Sign-In only)
 const firebaseConfig = {
@@ -176,7 +178,7 @@ export async function signInWithGoogleAccount(): Promise<{ user?: User; error?: 
         );
 
         const updatePayload: Record<string, unknown> = {
-          displayName: result.user.displayName ?? result.user.email ?? '',
+          displayName: (result.user.displayName ?? result.user.email ?? '').slice(0, 120),
           authProvider: 'google.com',
           lastSignInAtMs: nowMs,
           lastSignInAt: serverTimestamp(),
@@ -282,9 +284,30 @@ export interface RegistrationRecord extends RegistrationPayload {
   paymentStatus: PaymentStatus;
   submittedAtMs: number;
   verifiedBy?: string;
+  verifiedAtMs?: number;
+  verifiedAtDisplay?: string;
+  receiptNumber?: string;
   adminNote?: string;
   score?: string;
   disqualified?: boolean;
+}
+
+export function sanitizeSerialId(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9\-_]/g, '')
+    .slice(0, 64);
+}
+
+export function sanitizeFileName(name?: string): string | undefined {
+  if (!name) return undefined;
+  const base = name.split(/[/\\]/).pop() ?? '';
+  const cleaned = base
+    .replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '')
+    .trim()
+    .slice(0, 120);
+  return cleaned || undefined;
 }
 
 function toTimestampMs(val: unknown): number {
@@ -325,6 +348,9 @@ export async function fetchUserRegistrations(uid: string): Promise<RegistrationR
         paymentStatus: (data.paymentStatus as PaymentStatus) ?? 'pending_verification',
         submittedAtMs: toTimestampMs(data.submittedAtMs ?? data.submittedAt),
         verifiedBy: data.verifiedBy ? String(data.verifiedBy) : undefined,
+        verifiedAtMs: typeof data.verifiedAtMs === 'number' ? data.verifiedAtMs : undefined,
+        verifiedAtDisplay: data.verifiedAtDisplay ? String(data.verifiedAtDisplay) : undefined,
+        receiptNumber: data.receiptNumber ? String(data.receiptNumber) : undefined,
         adminNote: data.adminNote ? String(data.adminNote) : undefined,
         score: data.score ? String(data.score) : undefined,
         disqualified: Boolean(data.disqualified),
@@ -382,29 +408,101 @@ export async function submitRegistrationToFirebase(
       // Proceed if count permission requires index/rules update
     }
 
+    const utrCheck = validateUtr(payload.utr);
+    if (!utrCheck.valid) {
+      return { error: utrCheck.reason ?? 'Please enter a valid 12-digit UPI UTR reference.' };
+    }
+    const cleanUtr = utrCheck.normalized;
+
+    const cleanFullName = payload.fullName.trim().slice(0, 120);
+    if (!cleanFullName) {
+      return { error: 'Full legal name is required for registration.' };
+    }
+    const numericFee = Number(payload.fee);
+    const safeFee =
+      Number.isFinite(numericFee) && numericFee >= 1 && numericFee <= 100000
+        ? numericFee
+        : CHAMPIONSHIP_CONFIG.registrationFee;
+    const cleanReceiptName = sanitizeFileName(payload.receiptFileName);
+    const cleanReceiptSize =
+      typeof payload.receiptSizeBytes === 'number' &&
+      Number.isFinite(payload.receiptSizeBytes) &&
+      payload.receiptSizeBytes > 0
+        ? Math.min(Math.round(payload.receiptSizeBytes), 2 * 1024 * 1024)
+        : undefined;
+    const cleanEditionId = payload.editionId.trim().slice(0, 64);
+    const cleanEdition = payload.edition.trim().slice(0, 80);
+    const cleanTrack = payload.track.trim().slice(0, 120);
+    const cleanCountry = payload.country.trim().slice(0, 80);
+    const cleanMobile = payload.mobile.trim().slice(0, 24);
+    const cleanInstitution = payload.institution.trim().slice(0, 160);
+    const cleanEducation = payload.educationLevel.trim().slice(0, 80);
+
+    // Pre-check if this user already claimed this exact UTR
+    try {
+      const ownClaim = await getDoc(doc(firestoreInstance, 'utr_claims', cleanUtr));
+      if (ownClaim.exists()) {
+        return {
+          error: `UTR ${cleanUtr} has already been submitted. Each UPI transaction reference can only be used once.`,
+        };
+      }
+    } catch {
+      // Claim may belong to another user; atomic batch below will enforce global uniqueness
+    }
+
     const nowMs = Date.now();
-    const docRef = await addDoc(collection(firestoreInstance, 'registrations'), {
-      ...payload,
-      utr: payload.utr.trim().toUpperCase(),
+    const regRef = doc(collection(firestoreInstance, 'registrations'));
+    const claimRef = doc(firestoreInstance, 'utr_claims', cleanUtr);
+    const docData: Record<string, unknown> = {
+      fullName: cleanFullName,
+      mobile: cleanMobile,
+      country: cleanCountry,
+      institution: cleanInstitution,
+      track: cleanTrack,
+      educationLevel: cleanEducation,
+      editionId: cleanEditionId,
+      edition: cleanEdition,
+      fee: safeFee,
+      utr: cleanUtr,
       uid: user.uid,
-      email: user.email ?? '',
+      email: (user.email ?? '').trim().toLowerCase(),
       authProvider: 'google.com',
       paymentStatus: 'pending_verification',
       submittedAt: serverTimestamp(),
       submittedAtMs: nowMs,
       disqualified: false,
+    };
+    if (cleanReceiptName) docData.receiptFileName = cleanReceiptName;
+    if (cleanReceiptSize !== undefined) docData.receiptSizeBytes = cleanReceiptSize;
+
+    // Atomically lock UTR globally and create registration in one commit
+    const batch = writeBatch(firestoreInstance);
+    batch.set(claimRef, {
+      uid: user.uid,
+      editionId: cleanEditionId,
+      claimedAt: serverTimestamp(),
+      claimedAtMs: nowMs,
     });
+    batch.set(regRef, docData);
+    await batch.commit();
 
     void recordAuditLog(
       user.email ?? 'unknown',
       'participant',
       'REGISTRATION_SUBMITTED',
-      docRef.id,
-      `${payload.edition} · ${payload.track} · ${payload.country} · UTR ${payload.utr.trim().toUpperCase()}`
+      regRef.id,
+      `${cleanEdition} · ${cleanTrack} · ${cleanCountry} · UTR ${cleanUtr}${cleanReceiptName ? ' · Screenshot attached' : ' · No screenshot (optional)'}`.slice(0, 400)
     );
 
-    return { key: docRef.id };
-  } catch {
+    return { key: regRef.id };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (code === 'permission-denied') {
+      return {
+        error:
+          'This UTR could not be claimed — it may already be registered by another entry, or updated firestore.rules have not been published in digital-empowerment-bootcamp yet.',
+      };
+    }
     return {
       error:
         'Could not save registration to Firestore. Deploy the provided firestore.rules in project digital-empowerment-bootcamp.',
@@ -573,6 +671,9 @@ export async function fetchAdminRegistrationsPage(opts: {
         paymentStatus: (data.paymentStatus as PaymentStatus) ?? 'pending_verification',
         submittedAtMs: toTimestampMs(data.submittedAtMs ?? data.submittedAt),
         verifiedBy: data.verifiedBy ? String(data.verifiedBy) : undefined,
+        verifiedAtMs: typeof data.verifiedAtMs === 'number' ? data.verifiedAtMs : undefined,
+        verifiedAtDisplay: data.verifiedAtDisplay ? String(data.verifiedAtDisplay) : undefined,
+        receiptNumber: data.receiptNumber ? String(data.receiptNumber) : undefined,
         adminNote: data.adminNote ? String(data.adminNote) : undefined,
         score: data.score ? String(data.score) : undefined,
         disqualified: Boolean(data.disqualified),
@@ -620,6 +721,9 @@ export async function searchRegistrationExact(term: string): Promise<Registratio
       paymentStatus: (data.paymentStatus as PaymentStatus) ?? 'pending_verification',
       submittedAtMs: toTimestampMs(data.submittedAtMs ?? data.submittedAt),
       verifiedBy: data.verifiedBy ? String(data.verifiedBy) : undefined,
+      verifiedAtMs: typeof data.verifiedAtMs === 'number' ? data.verifiedAtMs : undefined,
+      verifiedAtDisplay: data.verifiedAtDisplay ? String(data.verifiedAtDisplay) : undefined,
+      receiptNumber: data.receiptNumber ? String(data.receiptNumber) : undefined,
       adminNote: data.adminNote ? String(data.adminNote) : undefined,
       score: data.score ? String(data.score) : undefined,
       disqualified: Boolean(data.disqualified),
@@ -650,29 +754,184 @@ export async function searchRegistrationExact(term: string): Promise<Registratio
   return Array.from(results.values());
 }
 
+export interface StatusUpdateResult {
+  ok: boolean;
+  receiptNumber?: string;
+  verifiedAtMs?: number;
+  verifiedAtDisplay?: string;
+}
+
 export async function updateRegistrationStatusAdmin(
   adminUser: User,
   recordId: string,
   status: PaymentStatus,
   adminNote = '',
   score?: string
-): Promise<boolean> {
-  if (!firestoreInstance || !isVerifiedAdmin(adminUser)) return false;
+): Promise<StatusUpdateResult> {
+  if (!firestoreInstance || !isVerifiedAdmin(adminUser)) return { ok: false };
   try {
+    const regRef = doc(firestoreInstance, 'registrations', recordId);
+    const snap = await getDoc(regRef);
+    const existing = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
+    const nowMs = Date.now();
+    const verifiedAtDisplay = `${RoyalTimeService.formatFullDateTime(nowMs)} IST`;
+
+    const existingReceipt =
+      typeof existing.receiptNumber === 'string' && existing.receiptNumber.trim()
+        ? existing.receiptNumber.trim()
+        : undefined;
+    const receiptNumber =
+      status === 'confirmed' ? existingReceipt ?? generateReceiptNumber(nowMs) : existingReceipt;
+
     const patch: Record<string, unknown> = {
       paymentStatus: status,
       verifiedBy: adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
       verifiedAt: serverTimestamp(),
+      verifiedAtMs: nowMs,
+      verifiedAtDisplay,
       adminNote: adminNote.slice(0, 300),
     };
+    if (receiptNumber) patch.receiptNumber = receiptNumber;
     if (score !== undefined) patch.score = score.slice(0, 30);
-    await updateDoc(doc(firestoreInstance, 'registrations', recordId), patch);
+
+    await updateDoc(regRef, patch);
+
+    const participantUid = String(existing.uid ?? '');
+    const participantEmail = String(existing.email ?? '').toLowerCase();
+    const participantName = String(existing.fullName ?? participantEmail ?? 'Participant');
+    const edition = String(existing.edition ?? CHAMPIONSHIP_CONFIG.edition);
+    const track = String(existing.track ?? '');
+    const utr = String(existing.utr ?? '');
+    const fee = Number(existing.fee ?? CHAMPIONSHIP_CONFIG.registrationFee);
+
+    // Automatically unlock user standing & issue official receipt notification on confirmation
+    if (status === 'confirmed' && participantUid) {
+      try {
+        await setDoc(
+          doc(firestoreInstance, 'users', participantUid),
+          {
+            paymentConfirmed: true,
+            hasSubmittedPayment: true,
+            blocked: false,
+            lastReceiptNumber: receiptNumber,
+            lastVerifiedAtMs: nowMs,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch {
+        // Non-blocking if user profile doc was missing
+      }
+
+      try {
+        await setDoc(doc(firestoreInstance, 'notifications', `receipt_${recordId}`), {
+          recipientUid: participantUid,
+          recipientEmail: participantEmail,
+          kind: 'payment',
+          title: `Payment Verified · Receipt ${receiptNumber}`,
+          body: `Namaste ${participantName}, your INR ${fee} payment (UTR ${utr}) for ${edition}${track ? ` · ${track}` : ''} was verified on ${verifiedAtDisplay}. Receipt ${receiptNumber} is now ready to download in My Registrations. Your 24-hour auto-block timer is permanently cleared. Certificates, LORs, and Badges remain locked until issued separately by the Administrator.`,
+          read: false,
+          smsPreview: true,
+          receiptNumber,
+          registrationId: recordId,
+          createdAtMs: nowMs,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-blocking notification failure
+      }
+
+      try {
+        await setDoc(doc(firestoreInstance, 'notifications', `admin_receipt_${recordId}`), {
+          recipientUid: 'ADMIN',
+          recipientEmail: adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
+          kind: 'admin_alert',
+          title: `Auto-Receipt Issued: ${receiptNumber}`,
+          body: `Verified ${participantName} (${participantEmail}) · UTR ${utr} · INR ${fee} · ${edition}. Receipt notification delivered to participant inbox.`,
+          read: false,
+          smsPreview: true,
+          receiptNumber,
+          registrationId: recordId,
+          createdAtMs: nowMs,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-blocking admin alert failure
+      }
+
+      void recordAuditLog(
+        adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
+        'admin',
+        'PAYMENT_VERIFIED_RECEIPT_ISSUED',
+        recordId,
+        `${receiptNumber} · ${participantEmail} · UTR ${utr} · INR ${fee} · ${verifiedAtDisplay}`
+      );
+    } else if (participantUid && (status === 'rejected' || status === 'flagged' || status === 'refunded')) {
+      const statusTitleMap: Record<'rejected' | 'flagged' | 'refunded', string> = {
+        rejected: 'Payment Verification Failed — Action Needed',
+        flagged: 'Registration Flagged for Review',
+        refunded: 'Payment Marked Refunded',
+      };
+      const statusBodyMap: Record<'rejected' | 'flagged' | 'refunded', string> = {
+        rejected: `Your UTR ${utr} for ${edition} could not be verified${adminNote ? ` (${adminNote})` : ''}. Please check your UPI app and contact the administrator with a valid 12-digit transaction reference.`,
+        flagged: `Your registration (UTR ${utr}) for ${edition} has been flagged for manual integrity review${adminNote ? `: ${adminNote}` : '.'}`,
+        refunded: `Your INR ${fee} registration payment (UTR ${utr}) for ${edition} has been recorded as refunded${adminNote ? `: ${adminNote}` : '.'}`,
+      };
+      try {
+        await addDoc(collection(firestoreInstance, 'notifications'), {
+          recipientUid: participantUid,
+          recipientEmail: participantEmail,
+          kind: status === 'rejected' ? 'warning' : 'payment',
+          title: statusTitleMap[status],
+          body: statusBodyMap[status].slice(0, 580),
+          read: false,
+          smsPreview: true,
+          createdAtMs: nowMs,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-blocking
+      }
+      void recordAuditLog(
+        adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
+        'admin',
+        'PAYMENT_STATUS_UPDATED',
+        recordId,
+        `Status → ${status} · UTR ${utr}${adminNote ? ` · ${adminNote}` : ''}`
+      );
+    } else {
+      void recordAuditLog(
+        adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
+        'admin',
+        'PAYMENT_STATUS_UPDATED',
+        recordId,
+        `Status → ${status}${adminNote ? ` · ${adminNote}` : ''}`
+      );
+    }
+
+    return {
+      ok: true,
+      receiptNumber,
+      verifiedAtMs: status === 'confirmed' ? nowMs : undefined,
+      verifiedAtDisplay: status === 'confirmed' ? verifiedAtDisplay : undefined,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function releaseUtrClaimAdmin(adminUser: User, utr: string): Promise<boolean> {
+  if (!firestoreInstance || !isVerifiedAdmin(adminUser)) return false;
+  const clean = utr.trim().toUpperCase();
+  if (!clean) return false;
+  try {
+    await deleteDoc(doc(firestoreInstance, 'utr_claims', clean));
     void recordAuditLog(
       adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
       'admin',
-      'PAYMENT_STATUS_UPDATED',
-      recordId,
-      `Status → ${status}${adminNote ? ` · ${adminNote}` : ''}`
+      'UTR_CLAIM_RELEASED',
+      clean,
+      'Released UTR claim so participant can submit a corrected entry.'
     );
     return true;
   } catch {
@@ -992,13 +1251,20 @@ export async function deleteAnnouncementAdmin(adminUser: User, id: string): Prom
 export async function lookupRecognitionFromFirebase(
   id: string
 ): Promise<CredentialRecord | null> {
-  if (!firestoreInstance || !id.trim()) return null;
+  const cleanId = sanitizeSerialId(id);
+  if (!firestoreInstance || !cleanId) return null;
   try {
-    const snap = await getDoc(doc(firestoreInstance, 'recognition', id.trim()));
+    const snap = await getDoc(doc(firestoreInstance, 'recognition', cleanId));
     if (!snap.exists()) return null;
     const val = snap.data() as Partial<CredentialRecord>;
     if (!val.name || !val.edition) return null;
-    return parseCredentialDoc(snap.id, val);
+    const full = parseCredentialDoc(snap.id, val);
+    // Minimize PII exposure on public verification lookups
+    return {
+      ...full,
+      recipientEmail: undefined,
+      recipientUid: undefined,
+    };
   } catch {
     return null;
   }
@@ -1032,7 +1298,11 @@ export async function fetchAuditLogsAdmin(maxRows = 100): Promise<AuditLogEntry[
 export function exportSafeCsv(filename: string, headers: string[], rows: (string | number | undefined)[][]): void {
   const neutralize = (cell: string | number | undefined): string => {
     const str = String(cell ?? '');
-    const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    const isNumeric = typeof cell === 'number' && Number.isFinite(cell);
+    const needsPrefix = isNumeric
+      ? false
+      : /^[\t\r\n]/.test(str) || /^[\s\u0000-\u001f]*[=+\-@|]/.test(str);
+    const safe = needsPrefix ? `'${str}` : str;
     return `"${safe.replace(/"/g, '""')}"`;
   };
   const csv = [
@@ -1040,11 +1310,12 @@ export function exportSafeCsv(filename: string, headers: string[], rows: (string
     ...rows.map((r) => r.map(neutralize).join(',')),
   ].join('\n');
 
+  const safeFilename = sanitizeFileName(filename) ?? 'export.csv';
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = filename;
+  link.download = safeFilename;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

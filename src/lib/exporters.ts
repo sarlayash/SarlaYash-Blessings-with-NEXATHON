@@ -10,7 +10,12 @@ import { RoyalTimeService } from '../domain/NexathonOOP';
 export async function generateVerificationQrDataUrl(credentialId: string): Promise<string> {
   const baseUrl =
     typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
-  const verifyUrl = `${baseUrl}?verify=${encodeURIComponent(credentialId)}`;
+  const cleanId = credentialId
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9\-_]/g, '')
+    .slice(0, 64);
+  const verifyUrl = `${baseUrl}?verify=${encodeURIComponent(cleanId)}`;
   return QRCode.toDataURL(verifyUrl, {
     width: 240,
     margin: 1,
@@ -32,9 +37,12 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 }
 
 function triggerDownload(dataUrl: string, filename: string): void {
+  const base = filename.split(/[/\\]/).pop() ?? 'nexathon-download';
+  const safeName =
+    base.replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '').trim().slice(0, 120) || 'nexathon-download';
   const link = document.createElement('a');
   link.href = dataUrl;
-  link.download = filename;
+  link.download = safeName;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -755,4 +763,195 @@ export async function downloadBadgePng(
   ctx.fillText(`ISSUED: ${badgeStamp}`, cx, cy + 278);
 
   triggerDownload(canvas.toDataURL('image/png'), `nexathon-badge-${badge.id}.png`);
+}
+
+export interface PaymentReceiptExportData {
+  id: string;
+  receiptNumber?: string;
+  fullName: string;
+  email: string;
+  mobile: string;
+  edition: string;
+  track: string;
+  fee: number;
+  utr: string;
+  paymentStatus: string;
+  verifiedBy?: string;
+  verifiedAtDisplay?: string;
+  submittedAtMs: number;
+  country?: string;
+  receiptFileName?: string;
+}
+
+/**
+ * Exports an archival A4 Official Payment Receipt PDF stamped with the locked
+ * SarlaYash Blessings medallion logo and verified IST timestamp.
+ */
+export async function downloadPaymentReceiptPdf(reg: PaymentReceiptExportData): Promise<void> {
+  const receiptNo = reg.receiptNumber || `RCPT-PENDING-${reg.id.slice(0, 6).toUpperCase()}`;
+  const verifiedAt =
+    reg.verifiedAtDisplay || `${RoyalTimeService.formatFullDateTime(Date.now())} IST`;
+  const submittedAt = `${RoyalTimeService.formatFullDateTime(reg.submittedAtMs)} IST`;
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+
+  // Warm ivory archival background & navy/gold frame
+  doc.setFillColor(250, 248, 244);
+  doc.rect(0, 0, pageW, pageH, 'F');
+
+  doc.setDrawColor(14, 23, 38);
+  doc.setLineWidth(0.9);
+  doc.rect(12, 12, pageW - 24, pageH - 24);
+  doc.setDrawColor(201, 162, 75);
+  doc.setLineWidth(0.45);
+  doc.rect(15, 15, pageW - 30, pageH - 30);
+
+  // Navy header band
+  doc.setFillColor(14, 23, 38);
+  doc.rect(15, 15, pageW - 30, 42, 'F');
+
+  // Locked SarlaYash Medallion logo
+  const logoImg = await loadImage(CHAMPIONSHIP_CONFIG.assets.officialLogo);
+  if (logoImg) {
+    const logoCanvas = document.createElement('canvas');
+    logoCanvas.width = 256;
+    logoCanvas.height = 256;
+    const lctx = logoCanvas.getContext('2d');
+    if (lctx) {
+      lctx.beginPath();
+      lctx.arc(128, 128, 122, 0, Math.PI * 2);
+      lctx.clip();
+      lctx.drawImage(logoImg, 0, 0, 256, 256);
+      doc.addImage(logoCanvas.toDataURL('image/png'), 'PNG', 22, 22, 28, 28);
+    }
+  }
+
+  doc.setTextColor(232, 206, 130);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.text('SARLAYASH BLESSINGS  ·  POWERED BY KAPIL', 56, 29);
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(22);
+  doc.text('Official Payment Receipt', 56, 40);
+
+  doc.setTextColor(217, 207, 192);
+  doc.setFont('courier', 'normal');
+  doc.setFontSize(9);
+  doc.text(`${CHAMPIONSHIP_CONFIG.edition}  ·  Receipt ${receiptNo}`, 56, 48);
+
+  // Status banner
+  const isConfirmed = reg.paymentStatus === 'confirmed';
+  doc.setFillColor(isConfirmed ? 232 : 255, isConfirmed ? 245 : 244, isConfirmed ? 236 : 229);
+  doc.setDrawColor(isConfirmed ? 30 : 138, isConfirmed ? 86 : 97, isConfirmed ? 49 : 28);
+  doc.setLineWidth(0.3);
+  doc.rect(22, 66, pageW - 44, 16, 'FD');
+
+  doc.setTextColor(isConfirmed ? 30 : 138, isConfirmed ? 86 : 97, isConfirmed ? 49 : 28);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text(
+    isConfirmed
+      ? 'STATUS: PAYMENT VERIFIED & CONFIRMED  ·  24-HOUR TIMER PERMANENTLY CLEARED'
+      : `STATUS: ${reg.paymentStatus.replace('_', ' ').toUpperCase()}`,
+    28,
+    75.5
+  );
+
+  // Receipt details grid
+  const rows: [string, string][] = [
+    ['Receipt Number', receiptNo],
+    ['Registration Record ID', reg.id],
+    ['Participant Full Name', reg.fullName],
+    ['Verified Google Account', reg.email],
+    ['Mobile / Contact', reg.mobile || '—'],
+    ['Country / Region', reg.country || 'India'],
+    ['Championship Edition', reg.edition],
+    ['Specialist Track', reg.track],
+    ['Entry Fee Remitted', `INR ${reg.fee} (Rs. ${reg.fee}/-)`],
+    ['Verified UPI / Bank UTR', reg.utr],
+    ['UPI Beneficiary ID', CHAMPIONSHIP_CONFIG.upiId],
+    ['Screenshot Attachment', reg.receiptFileName || 'Not attached (optional)'],
+    ['Submission Timestamp', submittedAt],
+    ['Verification Timestamp', isConfirmed ? verifiedAt : 'Pending Administrator Review'],
+    ['Authorised Verifier', reg.verifiedBy || CHAMPIONSHIP_CONFIG.adminEmail],
+  ];
+
+  let y = 96;
+  doc.setFontSize(9.5);
+  rows.forEach(([label, value], idx) => {
+    if (idx % 2 === 0) {
+      doc.setFillColor(244, 240, 232);
+      doc.rect(22, y - 5.5, pageW - 44, 9.5, 'F');
+    }
+    doc.setTextColor(94, 88, 80);
+    doc.setFont('helvetica', 'bold');
+    doc.text(label, 26, y);
+
+    doc.setTextColor(14, 23, 38);
+    doc.setFont('courier', 'normal');
+    const safeVal = String(value).slice(0, 56);
+    doc.text(safeVal, 84, y);
+    y += 10;
+  });
+
+  // Important note about credentials
+  doc.setDrawColor(216, 206, 190);
+  doc.setLineWidth(0.3);
+  doc.line(22, y + 6, pageW - 22, y + 6);
+
+  doc.setTextColor(94, 88, 80);
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(8.5);
+  doc.text(
+    'Note: This receipt confirms entry fee verification and seat eligibility only. Certificates, Letters of Recognition,',
+    22,
+    y + 14
+  );
+  doc.text(
+    'and Official Digital Badges remain locked until issued separately by the Administrator upon championship evaluation.',
+    22,
+    y + 19
+  );
+
+  // Signature block + QR
+  const sigY = pageH - 58;
+  doc.setDrawColor(14, 23, 38);
+  doc.setLineWidth(0.4);
+  doc.line(24, sigY, 92, sigY);
+  doc.setTextColor(14, 23, 38);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(12);
+  doc.text('Kapil · Founder & Authorised Signatory', 24, sigY + 6);
+  doc.setTextColor(94, 88, 80);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.text('SarlaYash Blessings with NEXATHON', 24, sigY + 11.5);
+  doc.text(`Issued: ${verifiedAt}`, 24, sigY + 16.5);
+
+  try {
+    const qrData = await generateVerificationQrDataUrl(receiptNo);
+    doc.addImage(qrData, 'PNG', pageW - 56, sigY - 18, 30, 30);
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(6.5);
+    doc.text(receiptNo, pageW - 41, sigY + 16, { align: 'center' });
+  } catch {
+    // Non-blocking QR fallback
+  }
+
+  doc.setTextColor(138, 97, 28);
+  doc.setFont('courier', 'normal');
+  doc.setFontSize(7.5);
+  doc.text(
+    `SYSTEM-GENERATED OFFICIAL RECEIPT  ·  PRIZE GRANT: INR ${CHAMPIONSHIP_CONFIG.monthlyPrize.toLocaleString('en-IN')} / MONTH`,
+    pageW / 2,
+    pageH - 18,
+    { align: 'center' }
+  );
+
+  const safeReceiptFile = receiptNo.replace(/[^A-Z0-9\-_]/gi, '');
+  doc.save(`nexathon-receipt-${safeReceiptFile}.pdf`);
 }

@@ -266,7 +266,7 @@ export async function evaluateLearnerAccount(user: User): Promise<LearnerStandin
           await setDoc(
             userRef,
             {
-              displayName: user.displayName ?? data.displayName ?? user.email ?? '',
+              displayName: String(user.displayName ?? data.displayName ?? user.email ?? '').slice(0, 120),
               authProvider: 'google.com',
               ...(typeof data.signupAtMs !== 'number' ? { signupAtMs } : {}),
               ...(typeof data.paymentDeadlineMs !== 'number' ? { paymentDeadlineMs } : {}),
@@ -281,7 +281,7 @@ export async function evaluateLearnerAccount(user: User): Promise<LearnerStandin
           {
             uid: user.uid,
             email: (user.email ?? '').toLowerCase(),
-            displayName: user.displayName ?? '',
+            displayName: (user.displayName ?? '').slice(0, 120),
             authProvider: 'google.com',
             signupAtMs,
             signupAt: serverTimestamp(),
@@ -317,7 +317,7 @@ export async function evaluateLearnerAccount(user: User): Promise<LearnerStandin
       await setDoc(
         userRef,
         {
-          hasSubmittedPayment,
+          ...(hasSubmittedPayment ? { hasSubmittedPayment: true } : {}),
           lastSeenAtMs: nowMs,
         },
         { merge: true }
