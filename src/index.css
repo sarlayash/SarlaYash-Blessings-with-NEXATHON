@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-alabaster: #FAF8F4;
+  --color-paper: #FFFFFF;
+  --color-limestone: #E5DFD5;
+  --color-limestone-soft: #F1EDE5;
+  --color-ink: #141311;
+  --color-stone: #5E5850;
+  --color-navy: #0E1726;
+  --color-navy-mid: #162338;
+  --color-lapis: #1E3A5F;
+  --color-gold-deep: #8A611C;
+  --color-gold: #C9A24B;
+  --color-gold-light: #E8CE82;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: #FAF8F4;
+    color: #141311;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-serif);
+    text-wrap: balance;
+  }
+
+  *:focus-visible {
+    outline: 2px solid #1E3A5F;
+    outline-offset: 2px;
+  }
+}
+
+.archival-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(20, 19, 17, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 19, 17, 0.035) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.parchment-sheen {
+  background-color: #FDFBF7;
+  background-image:
+    radial-gradient(ellipse at 20% 10%, rgba(201, 162, 75, 0.08), transparent 55%),
+    radial-gradient(ellipse at 85% 90%, rgba(14, 23, 38, 0.04), transparent 50%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  body {
+    background: #FFFFFF !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only-sheet {
+    box-shadow: none !important;
+    margin: 0 !important;
+    width: 100% !important;
+    break-inside: avoid;
+    page-break-after: always;
+  }
+}

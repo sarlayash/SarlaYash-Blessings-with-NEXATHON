@@ -1,0 +1,101 @@
+import { useState } from 'react';
+import { Menu, X } from 'lucide-react';
+
+interface HeaderProps {
+  onNavigate: (sectionId: string) => void;
+}
+
+const NAV_LINKS = [
+  { id: 'championship', label: 'Championship' },
+  { id: 'tracks', label: 'Tracks' },
+  { id: 'honors', label: 'Honors' },
+  { id: 'credentials', label: 'Credentials' },
+  { id: 'guidelines', label: 'Guidelines' },
+];
+
+export function Header({ onNavigate }: HeaderProps) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const handleLink = (id: string) => {
+    setMobileOpen(false);
+    onNavigate(id);
+  };
+
+  return (
+    <header className="no-print sticky top-0 z-40 bg-[#FAF8F4]/95 backdrop-blur-sm border-b border-[#E5DFD5]">
+      <div className="max-w-7xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
+        {/* Zone 1: Single-element brand wordmark */}
+        <a
+          href="#top"
+          onClick={(e) => {
+            e.preventDefault();
+            handleLink('top');
+          }}
+          className="font-serif text-2xl font-bold tracking-[0.06em] text-[#0E1726] whitespace-nowrap shrink-0"
+        >
+          NEXATHON
+        </a>
+
+        {/* Zone 2: 5 concise single-line text links */}
+        <nav
+          aria-label="Primary navigation"
+          className="hidden md:flex items-center gap-7 text-sm font-medium text-[#5E5850]"
+        >
+          {NAV_LINKS.map((link) => (
+            <button
+              key={link.id}
+              type="button"
+              onClick={() => handleLink(link.id)}
+              className="hover:text-[#0E1726] transition-colors whitespace-nowrap shrink-0 cursor-pointer relative py-1 after:absolute after:left-0 after:right-0 after:bottom-0 after:h-px after:bg-[#9A6F26] after:scale-x-0 hover:after:scale-x-100 after:transition-transform after:origin-left"
+            >
+              {link.label}
+            </button>
+          ))}
+        </nav>
+
+        {/* Zone 3: 1 primary CTA */}
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleLink('register')}
+            className="hidden sm:inline-flex items-center justify-center px-5 py-2 text-xs font-semibold tracking-[0.04em] bg-[#0E1726] text-[#FAF8F4] hover:bg-[#1E3A5F] transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-sm"
+          >
+            Register Now
+          </button>
+          <button
+            type="button"
+            aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileOpen}
+            onClick={() => setMobileOpen((prev) => !prev)}
+            className="md:hidden inline-flex items-center justify-center w-10 h-10 text-[#0E1726] hover:bg-[#F1EDE5] transition-colors rounded-sm cursor-pointer"
+          >
+            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile menu */}
+      {mobileOpen && (
+        <div className="md:hidden border-t border-[#E5DFD5] bg-[#FAF8F4] px-5 py-4 space-y-2">
+          {NAV_LINKS.map((link) => (
+            <button
+              key={link.id}
+              type="button"
+              onClick={() => handleLink(link.id)}
+              className="block w-full text-left py-2.5 text-sm font-medium text-[#141311] border-b border-[#E5DFD5]/60 last:border-b-0 cursor-pointer"
+            >
+              {link.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => handleLink('register')}
+            className="mt-2 w-full py-3 text-sm font-semibold bg-[#0E1726] text-[#FAF8F4] rounded-sm cursor-pointer"
+          >
+            Register Now
+          </button>
+        </div>
+      )}
+    </header>
+  );
+}
