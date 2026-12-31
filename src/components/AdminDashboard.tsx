@@ -450,6 +450,7 @@ export function AdminDashboard({
       setAnnTitle('');
       setAnnBody('');
       setAnnouncements((prev) => [created, ...prev]);
+      onRefreshNotifications?.();
     }
   };
 
@@ -470,6 +471,7 @@ export function AdminDashboard({
       setPayEmail('');
       setPayUpi('');
       setPayUtr('');
+      onRefreshNotifications?.();
     }
   };
 
@@ -557,6 +559,7 @@ export function AdminDashboard({
       const updated = await fetchLearnerStandingsWithMeta();
       setLearners(updated.standings);
       setLedgerError(updated.error ?? '');
+      onRefreshNotifications?.();
     } finally {
       setSweepBusy(false);
     }
@@ -596,6 +599,7 @@ export function AdminDashboard({
       setLearnerNotice(
         `${nextBlocked ? 'Blocked' : 'Reinstated'} ${learner.email} and dispatched an in-app notification.`
       );
+      onRefreshNotifications?.();
     } else {
       setLearnerNotice('Action failed. Confirm updated firestore.rules are deployed.');
     }
@@ -1442,12 +1446,17 @@ export function AdminDashboard({
                       <button
                         type="button"
                         onClick={async () => {
-                          const released = await releaseUtrClaimAdmin(adminUser, editingRow.utr);
+                          const released = await releaseUtrClaimAdmin(adminUser, editingRow.utr, {
+                            uid: editingRow.uid,
+                            email: editingRow.email,
+                            edition: editingRow.edition,
+                          });
                           setRegNotice(
                             released
-                              ? `Released UTR claim ${editingRow.utr} so a corrected submission can be made.`
+                              ? `Released UTR claim ${editingRow.utr} and notified participant to resubmit a valid reference.`
                               : `Could not release UTR claim ${editingRow.utr}.`
                           );
+                          if (released) onRefreshNotifications?.();
                           setEditingRow(null);
                         }}
                         className="px-3 py-2 text-xs font-semibold border border-[#8B261D]/40 text-[#8B261D] rounded-sm cursor-pointer"
@@ -1481,6 +1490,7 @@ export function AdminDashboard({
                   onMarkRead={onMarkRead}
                   onMarkAllRead={onMarkAllRead}
                   onSendTest={onSendTestNotification}
+                  onRefresh={onRefreshNotifications}
                   testBusy={testBusy}
                 />
               </div>
@@ -1896,6 +1906,7 @@ export function AdminDashboard({
                                 item.id === c.id ? { ...item, status: next } : item
                               )
                             );
+                            onRefreshNotifications?.();
                           }
                         }}
                         className="px-2.5 py-1.5 border border-[#D8CEBE] text-[#8B261D] rounded-sm cursor-pointer"

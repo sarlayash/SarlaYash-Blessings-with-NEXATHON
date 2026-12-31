@@ -213,7 +213,7 @@ export function MobileAppView({
     setSubmitting(true);
     try {
       const res = await submitRegistrationToFirebase(currentUser, {
-        fullName: (name || currentUser.displayName || '').trim(),
+        fullName: (name || currentUser.displayName || currentUser.email?.split('@')[0] || 'Participant').trim(),
         mobile: mobile.trim(),
         country: 'India',
         institution: '',
@@ -821,6 +821,7 @@ export function MobileAppView({
             onMarkRead={onMarkRead}
             onMarkAllRead={onMarkAllRead}
             onSendTest={onSendTestNotification}
+            onRefresh={onRefreshStanding}
             testBusy={testBusy}
             dark={eyeNight}
           />

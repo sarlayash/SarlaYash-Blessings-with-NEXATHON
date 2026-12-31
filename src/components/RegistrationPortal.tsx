@@ -922,6 +922,7 @@ export function RegistrationPortal({
               onMarkRead={onMarkRead}
               onMarkAllRead={onMarkAllRead}
               onSendTest={onSendTestNotification}
+              onRefresh={onRefreshStanding}
               testBusy={testBusy}
             />
           </div>

@@ -936,12 +936,49 @@ export async function updateRegistrationStatusAdmin(
   }
 }
 
-export async function releaseUtrClaimAdmin(adminUser: User, utr: string): Promise<boolean> {
+export async function releaseUtrClaimAdmin(
+  adminUser: User,
+  utr: string,
+  target?: { uid?: string; email?: string; edition?: string }
+): Promise<boolean> {
   if (!firestoreInstance || !isVerifiedAdmin(adminUser)) return false;
   const clean = utr.trim().toUpperCase();
   if (!clean) return false;
+  const nowMs = Date.now();
   try {
     await deleteDoc(doc(firestoreInstance, 'utr_claims', clean));
+    if (target?.uid) {
+      try {
+        await addDoc(collection(firestoreInstance, 'notifications'), {
+          recipientUid: target.uid,
+          recipientEmail: (target.email ?? '').trim().toLowerCase(),
+          kind: 'warning',
+          title: `UTR Released for Resubmission (${clean})`,
+          body: `The administrator released your previous rejected payment reference ${clean}${target.edition ? ` for ${target.edition}` : ''}. You may now submit a corrected 12-digit UPI UTR reference.`,
+          read: false,
+          smsPreview: true,
+          createdAtMs: nowMs,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-blocking participant notification
+      }
+    }
+    try {
+      await addDoc(collection(firestoreInstance, 'notifications'), {
+        recipientUid: 'ADMIN',
+        recipientEmail: adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
+        kind: 'admin_alert',
+        title: `UTR Claim Released: ${clean}`,
+        body: `Released UTR ${clean}${target?.email ? ` (${target.email})` : ''} so a corrected payment reference can be submitted.`,
+        read: false,
+        smsPreview: false,
+        createdAtMs: nowMs,
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-blocking admin alert
+    }
     void recordAuditLog(
       adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
       'admin',
@@ -1032,6 +1069,21 @@ export async function createAnnouncementAdmin(
       createdAtMs: nowMs,
       createdAt: serverTimestamp(),
     });
+    try {
+      await setDoc(doc(firestoreInstance, 'notifications', `admin_ann_${ref.id}`), {
+        recipientUid: 'ADMIN',
+        recipientEmail: adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
+        kind: 'broadcast',
+        title: `Announcement Published: ${payload.title}`,
+        body: `Live in participant notification inboxes (${payload.audience}): ${payload.message.slice(0, 420)}`,
+        read: false,
+        smsPreview: false,
+        createdAtMs: nowMs,
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-blocking admin alert
+    }
     void recordAuditLog(
       adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
       'admin',
@@ -1103,6 +1155,21 @@ export async function savePayoutAdmin(
       recordedBy: adminUser.email,
       updatedAt: serverTimestamp(),
     });
+    try {
+      await setDoc(doc(firestoreInstance, 'notifications', `admin_payout_${id}_${nowMs}`), {
+        recipientUid: 'ADMIN',
+        recipientEmail: adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
+        kind: 'payment',
+        title: `Prize Payout ${record.status === 'disbursed' ? 'Disbursed' : 'Recorded'}: INR ${record.amount}`,
+        body: `${record.winnerName} (${record.winnerEmail}) · ${record.edition} · UPI ${record.upiId}${record.payoutUtr ? ` · Ref ${record.payoutUtr}` : ''}.`,
+        read: false,
+        smsPreview: false,
+        createdAtMs: nowMs,
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-blocking admin alert
+    }
     void recordAuditLog(
       adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
       'admin',
@@ -1127,20 +1194,54 @@ export async function publishRecognitionToFirebase(
     const nowMs = record.issuedAtMs ?? Date.now();
     const issuedAtDisplay =
       record.issuedAtDisplay ?? RoyalTimeService.formatFullDateTime(nowMs);
+    const cleanEmail = (record.recipientEmail ?? '').trim().toLowerCase();
+    const cleanUid = (record.recipientUid ?? '').trim();
     await setDoc(doc(firestoreInstance, 'recognition', record.id), {
       ...record,
-      recipientEmail: (record.recipientEmail ?? '').trim().toLowerCase(),
-      recipientUid: (record.recipientUid ?? '').trim(),
+      recipientEmail: cleanEmail,
+      recipientUid: cleanUid,
       issuedAt: serverTimestamp(),
       issuedAtMs: nowMs,
       issuedAtDisplay,
     });
+    if (cleanUid) {
+      try {
+        await setDoc(doc(firestoreInstance, 'notifications', `cred_issued_${record.id}`), {
+          recipientUid: cleanUid,
+          recipientEmail: cleanEmail,
+          kind: 'credential',
+          title: `Credential Issued · ${record.title}`,
+          body: `Congratulations ${record.name}! Your official QR-verifiable credential (${record.id}) for ${record.edition} has been issued on ${issuedAtDisplay}. Download your Certificate, LOR, or Badge from the Credentials section.`,
+          read: false,
+          smsPreview: true,
+          createdAtMs: nowMs,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-blocking participant notification
+      }
+    }
+    try {
+      await setDoc(doc(firestoreInstance, 'notifications', `admin_cred_issued_${record.id}`), {
+        recipientUid: 'ADMIN',
+        recipientEmail: authInstance.currentUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
+        kind: 'credential',
+        title: `Credential Published: ${record.id}`,
+        body: `Issued ${record.title} to ${record.name} (${cleanEmail || 'no email'}) for ${record.edition}.`,
+        read: false,
+        smsPreview: false,
+        createdAtMs: nowMs,
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-blocking admin alert
+    }
     void recordAuditLog(
       authInstance.currentUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
       'admin',
       'CREDENTIAL_ISSUED',
       record.id,
-      `${record.name} (${record.recipientEmail || 'no email'}) · ${record.title} · ${record.edition} · ${issuedAtDisplay}`
+      `${record.name} (${cleanEmail || 'no email'}) · ${record.title} · ${record.edition} · ${issuedAtDisplay}`
     );
     return true;
   } catch {
@@ -1232,8 +1333,56 @@ export async function setRecognitionStatusAdmin(
   status: 'valid' | 'revoked'
 ): Promise<boolean> {
   if (!firestoreInstance || !isVerifiedAdmin(adminUser)) return false;
+  const nowMs = Date.now();
   try {
-    await updateDoc(doc(firestoreInstance, 'recognition', id), { status });
+    const ref = doc(firestoreInstance, 'recognition', id);
+    const existingSnap = await getDoc(ref).catch(() => null);
+    const existing = existingSnap?.exists()
+      ? (existingSnap.data() as Partial<CredentialRecord>)
+      : null;
+    await updateDoc(ref, { status });
+    const recipientUid = (existing?.recipientUid ?? '').trim();
+    const recipientEmail = (existing?.recipientEmail ?? '').trim().toLowerCase();
+    const credTitle = existing?.title ?? 'Credential';
+    const recipientName = existing?.name ?? 'Participant';
+    if (recipientUid) {
+      try {
+        await addDoc(collection(firestoreInstance, 'notifications'), {
+          recipientUid,
+          recipientEmail,
+          kind: status === 'revoked' ? 'warning' : 'credential',
+          title:
+            status === 'revoked'
+              ? `Credential Revoked (${id})`
+              : `Credential Reinstated (${id})`,
+          body:
+            status === 'revoked'
+              ? `Your ${credTitle} (${id}) issued to ${recipientName} has been revoked by the administrator. Public QR verification now reflects Revoked status.`
+              : `Your ${credTitle} (${id}) issued to ${recipientName} has been reinstated and is active for QR verification and download.`,
+          read: false,
+          smsPreview: true,
+          createdAtMs: nowMs,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-blocking participant notification
+      }
+    }
+    try {
+      await addDoc(collection(firestoreInstance, 'notifications'), {
+        recipientUid: 'ADMIN',
+        recipientEmail: adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
+        kind: 'credential',
+        title: `Credential ${status === 'revoked' ? 'Revoked' : 'Reinstated'}: ${id}`,
+        body: `${recipientName} (${recipientEmail || 'no email'}) · ${credTitle} status changed to ${status.toUpperCase()}.`,
+        read: false,
+        smsPreview: false,
+        createdAtMs: nowMs,
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-blocking admin alert
+    }
     void recordAuditLog(
       adminUser.email ?? CHAMPIONSHIP_CONFIG.adminEmail,
       'admin',

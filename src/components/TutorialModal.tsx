@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
+  ExternalLink,
   FileText,
   Film,
   Loader2,
@@ -35,10 +36,13 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
   const [playing, setPlaying] = useState(true);
   const [muted, setMuted] = useState(false);
   const [needsUnmuteTap, setNeedsUnmuteTap] = useState(false);
+  const [videoError, setVideoError] = useState('');
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(INTRO_LANGUAGES.en.realTotalSec);
   const [downloadingLang, setDownloadingLang] = useState<IntroLanguage | null>(null);
   const [videoNotice, setVideoNotice] = useState('');
+  const [lastDirectUrl, setLastDirectUrl] = useState('');
+  const [lastFilename, setLastFilename] = useState('');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -65,6 +69,7 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
 
   const attemptAutoPlay = useCallback(async (video: HTMLVideoElement) => {
     setNeedsUnmuteTap(false);
+    setVideoError('');
     // First try unmuted autoplay with full studio voice
     try {
       video.muted = false;
@@ -73,8 +78,8 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
       setPlaying(true);
       return;
     } catch {
-      // Browser blocked unmuted autoplay before a user gesture — auto-play muted immediately
-      // and show a crisp one-tap "Unmute Voice" button.
+      // Browser blocked unmuted autoplay prior to user gesture — auto-play muted immediately
+      // and show a crisp one-tap "Tap to Unmute Voice" button.
     }
     try {
       video.muted = true;
@@ -89,14 +94,12 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
 
   const handleClose = useCallback(() => {
     const video = videoRef.current;
-    if (video) {
-      video.pause();
-    }
+    if (video) video.pause();
     setPlaying(false);
     onClose();
   }, [onClose]);
 
-  // Reset & auto-play on open or language switch + Escape close
+  // Reset & auto-play on open or language switch + Escape close (no redundant video.load())
   useEffect(() => {
     if (!open) {
       const video = videoRef.current;
@@ -106,21 +109,28 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
     }
 
     setVideoNotice('');
+    setVideoError('');
     setCurrentTime(0);
     setDuration(activeMeta.realTotalSec);
 
-    const video = videoRef.current;
-    if (video) {
-      video.currentTime = 0;
-      video.load();
-      void attemptAutoPlay(video);
-    }
+    const raf = window.requestAnimationFrame(() => {
+      const video = videoRef.current;
+      if (video) {
+        try {
+          video.currentTime = 0;
+        } catch {
+          // Video metadata may still be loading
+        }
+        void attemptAutoPlay(video);
+      }
+    });
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') handleClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
+      window.cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKey);
     };
   }, [open, lang, activeMeta.realTotalSec, attemptAutoPlay, handleClose]);
@@ -129,9 +139,7 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
     const video = videoRef.current;
     if (!video) return;
     if (video.paused || video.ended) {
-      if (video.ended) {
-        video.currentTime = 0;
-      }
+      if (video.ended) video.currentTime = 0;
       if (needsUnmuteTap) {
         video.muted = false;
         setMuted(false);
@@ -140,6 +148,7 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
       try {
         await video.play();
         setPlaying(true);
+        setVideoError('');
       } catch {
         setPlaying(false);
       }
@@ -166,9 +175,7 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
     const nextMuted = !muted;
     video.muted = nextMuted;
     setMuted(nextMuted);
-    if (!nextMuted) {
-      setNeedsUnmuteTap(false);
-    }
+    if (!nextMuted) setNeedsUnmuteTap(false);
   };
 
   const handleReplay = () => {
@@ -195,13 +202,17 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
     if (downloadingLang !== null) return;
     setDownloadingLang(targetLang);
     setVideoNotice('');
+    setLastDirectUrl(INTRO_LANGUAGES[targetLang].videoUrl);
+    setLastFilename(INTRO_LANGUAGES[targetLang].videoFilename);
     try {
       const result = await downloadIntroVideoFile(targetLang);
       if (result.error) {
         setVideoNotice(result.error);
       } else if (result.filename) {
         setVideoNotice(
-          `Downloaded ${result.filename} (${result.sizeMb ?? INTRO_LANGUAGES[targetLang].videoSizeMb} MB, HD MP4 with full ${INTRO_LANGUAGES[targetLang].label} voice-over baked inside).`
+          result.usedFallback
+            ? `Started direct download of ${result.filename} (${result.sizeMb ?? INTRO_LANGUAGES[targetLang].videoSizeMb} MB). If your browser opened a preview instead, use the direct save link below.`
+            : `Downloaded ${result.filename} (${result.sizeMb ?? INTRO_LANGUAGES[targetLang].videoSizeMb} MB, HD MP4 with full ${INTRO_LANGUAGES[targetLang].label} voice-over baked inside).`
         );
       }
     } finally {
@@ -252,36 +263,61 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
           </button>
         </div>
 
-        {/* 16:9 Real HD MP4 Player with Studio Human Voice-Over */}
+        {/* 16:9 Real HD MP4 Player with Studio Human Voice-Over & Native Controls */}
         <div className="aspect-[16/9] bg-[#070D19] relative overflow-hidden">
           <video
             ref={videoRef}
             key={activeMeta.videoUrl}
             src={activeMeta.videoUrl}
             autoPlay
+            controls
             playsInline
             preload="auto"
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
             onEnded={() => setPlaying(false)}
+            onVolumeChange={(e) => {
+              const v = e.currentTarget;
+              setMuted(v.muted || v.volume === 0);
+              if (!v.muted && v.volume > 0) setNeedsUnmuteTap(false);
+            }}
             onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
             onLoadedMetadata={(e) => {
               const d = e.currentTarget.duration;
               if (Number.isFinite(d) && d > 0) setDuration(d);
             }}
-            onClick={() => void handleTogglePlay()}
-            className="w-full h-full object-cover cursor-pointer"
+            onError={() => {
+              setPlaying(false);
+              setVideoError(
+                `Could not stream ${activeMeta.videoFilename} here. Use the download button or direct save link below.`
+              );
+            }}
+            className="w-full h-full object-contain bg-[#070D19]"
           />
 
-          {needsUnmuteTap && (
+          {needsUnmuteTap && !videoError && (
             <button
               type="button"
               onClick={handleUnmuteTap}
-              className="absolute bottom-4 right-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-[#E8CE82] text-[#080F1E] hover:bg-[#FFF0B8] rounded-sm shadow-lg cursor-pointer"
+              className="absolute top-3 right-3 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-[#E8CE82] text-[#080F1E] hover:bg-[#FFF0B8] rounded-sm shadow-lg cursor-pointer"
             >
               <Volume2 className="w-4 h-4" />
               Tap to Unmute Voice
             </button>
+          )}
+
+          {videoError && (
+            <div className="absolute inset-0 bg-[#070D19]/92 flex flex-col items-center justify-center p-6 text-center gap-3">
+              <p className="text-sm text-[#FAF8F4] max-w-md">{videoError}</p>
+              <a
+                href={activeMeta.videoUrl}
+                download={activeMeta.videoFilename}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-[#E8CE82] text-[#080F1E] rounded-sm"
+              >
+                <Download className="w-4 h-4" />
+                Save {activeMeta.videoFilename}
+              </a>
+            </div>
           )}
         </div>
 
@@ -443,15 +479,32 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
             </div>
 
             <p className="text-[11px] leading-relaxed text-[#5E5850]">
-              Each HD MP4 file includes clear studio-quality spoken voice-over (English, हिन्दी, or
-              Hinglish) baked directly inside with synced subtitles and zero background noise.
-              Videos play automatically on open and download instantly.
+              Each HD MP4 includes clear spoken voice-over (English, हिन्दी, or Hinglish) with
+              synced subtitles and zero noise. You can also use the player&apos;s own menu or{' '}
+              <a
+                href={activeMeta.videoUrl}
+                download={activeMeta.videoFilename}
+                className="underline font-medium text-[#1E3A5F] hover:text-[#0E1726]"
+              >
+                direct save link ({activeMeta.videoFilename})
+              </a>
+              .
             </p>
 
             {videoNotice && (
-              <p className="text-xs leading-relaxed text-[#1E3A5F] bg-[#FFFFFF] border border-[#D8CEBE] px-3 py-2">
-                {videoNotice}
-              </p>
+              <div className="text-xs leading-relaxed text-[#1E3A5F] bg-[#FFFFFF] border border-[#D8CEBE] px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <span>{videoNotice}</span>
+                {lastDirectUrl && (
+                  <a
+                    href={lastDirectUrl}
+                    download={lastFilename}
+                    className="inline-flex items-center gap-1 font-semibold text-[#8A611C] hover:underline whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    Direct Save
+                  </a>
+                )}
+              </div>
             )}
           </div>
         </div>

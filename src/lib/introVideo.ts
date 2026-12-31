@@ -355,36 +355,50 @@ export function downloadIntroScriptTxt(timeline: IntroTimeline): void {
  */
 export async function downloadIntroVideoFile(
   lang: IntroLanguage
-): Promise<{ filename?: string; sizeMb?: number; error?: string }> {
+): Promise<{ filename?: string; sizeMb?: number; directUrl: string; usedFallback?: boolean; error?: string }> {
   const meta = INTRO_LANGUAGES[lang];
   if (typeof document === 'undefined') {
-    return { error: 'Download is only available in a browser.' };
+    return { directUrl: meta.videoUrl, error: 'Download is only available in a browser.' };
   }
 
+  // Tier 1: Fetch real bytes as typed video/mp4 Blob for guaranteed filename & offline save
   try {
-    const res = await fetch(meta.videoUrl);
+    const res = await fetch(meta.videoUrl, { cache: 'force-cache' });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
-    const blob = await res.blob();
-    triggerBlobDownload(blob, meta.videoFilename);
+    const rawBlob = await res.blob();
+    if (rawBlob.size < 10_000) {
+      throw new Error('Incomplete video file received.');
+    }
+    const mp4Blob =
+      rawBlob.type === 'video/mp4' ? rawBlob : new Blob([rawBlob], { type: 'video/mp4' });
+    triggerBlobDownload(mp4Blob, meta.videoFilename);
     return {
       filename: meta.videoFilename,
-      sizeMb: Number((blob.size / (1024 * 1024)).toFixed(2)),
+      sizeMb: Number((mp4Blob.size / (1024 * 1024)).toFixed(2)),
+      directUrl: meta.videoUrl,
     };
   } catch {
-    // Fallback direct anchor download (works even on restricted fetch origins)
+    // Tier 2: Direct native <a download> fallback (works even under strict fetch/CORS policies)
     try {
       const a = document.createElement('a');
       a.href = meta.videoUrl;
       a.download = meta.videoFilename;
+      a.rel = 'noopener';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      return { filename: meta.videoFilename, sizeMb: meta.videoSizeMb };
+      return {
+        filename: meta.videoFilename,
+        sizeMb: meta.videoSizeMb,
+        directUrl: meta.videoUrl,
+        usedFallback: true,
+      };
     } catch {
       return {
-        error: `Could not download ${meta.videoFilename}. Please refresh and try again.`,
+        directUrl: meta.videoUrl,
+        error: `Use the direct link below to save ${meta.videoFilename}.`,
       };
     }
   }

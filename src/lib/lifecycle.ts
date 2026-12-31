@@ -30,6 +30,7 @@ export type NotificationKind =
   | 'warning'
   | 'blocked'
   | 'payment'
+  | 'credential'
   | 'admin_alert'
   | 'broadcast'
   | 'test';
@@ -167,6 +168,7 @@ export async function fetchNotificationsForUser(
     };
   };
 
+  let personal: InAppNotification[] = [];
   try {
     const q = query(
       collection(db, 'notifications'),
@@ -175,7 +177,7 @@ export async function fetchNotificationsForUser(
       limit(50)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => mapDoc({ id: d.id, data: () => d.data() as Record<string, unknown> }));
+    personal = snap.docs.map((d) => mapDoc({ id: d.id, data: () => d.data() as Record<string, unknown> }));
   } catch (err) {
     // Graceful fallback if the composite index (recipientUid + createdAtMs) is not deployed yet
     try {
@@ -185,18 +187,65 @@ export async function fetchNotificationsForUser(
         limit(50)
       );
       const snap = await getDocs(fallbackQ);
-      return snap.docs
+      personal = snap.docs
         .map((d) => mapDoc({ id: d.id, data: () => d.data() as Record<string, unknown> }))
         .sort((a, b) => b.createdAtMs - a.createdAtMs);
     } catch (fallbackErr) {
       console.warn('[NEXATHON] Failed to fetch notifications:', err, fallbackErr);
-      return [];
+      personal = [];
     }
   }
+
+  // Merge recent public announcements so participants see live broadcasts inside their inbox
+  if (!isAdmin) {
+    try {
+      const annSnap = await getDocs(
+        query(collection(db, 'announcements'), orderBy('createdAtMs', 'desc'), limit(10))
+      );
+      let readAnnIds: string[] = [];
+      try {
+        const raw = typeof window !== 'undefined' ? window.localStorage.getItem('nexathon_read_ann') : null;
+        if (raw) readAnnIds = JSON.parse(raw) as string[];
+      } catch {
+        readAnnIds = [];
+      }
+      const broadcasts: InAppNotification[] = annSnap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const annId = `ann-${d.id}`;
+        return {
+          id: annId,
+          recipientUid: uid,
+          kind: 'broadcast',
+          title: `Announcement: ${String(data.title ?? 'Official Bulletin')}`,
+          body: String(data.message ?? ''),
+          read: readAnnIds.includes(annId),
+          createdAtMs: Number(data.createdAtMs ?? Date.now()),
+        };
+      });
+      return [...personal, ...broadcasts].sort((a, b) => b.createdAtMs - a.createdAtMs);
+    } catch {
+      return personal;
+    }
+  }
+
+  return personal;
 }
 
 export async function markNotificationRead(id: string): Promise<void> {
   if (id.startsWith('local-')) return;
+  if (id.startsWith('ann-')) {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem('nexathon_read_ann') : null;
+      const list = raw ? (JSON.parse(raw) as string[]) : [];
+      if (!list.includes(id)) {
+        list.push(id);
+        window.localStorage.setItem('nexathon_read_ann', JSON.stringify(list.slice(-50)));
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+    return;
+  }
   const db = getFirestoreDb();
   if (!db) return;
   try {
@@ -328,25 +377,26 @@ export async function evaluateLearnerAccount(user: User): Promise<LearnerStandin
       console.warn('[NEXATHON] Presence sync skipped:', syncErr);
     }
 
-    // First sign-up welcome + admin notification
-    if (isNewSignup) {
-      await createDeterministicNotification(`welcome_${user.uid}`, {
-        recipientUid: user.uid,
-        recipientEmail: user.email ?? '',
-        kind: 'welcome',
-        title: 'Welcome to NEXATHON — 24-Hour Payment Window Started',
-        body: `Complete your ${CHAMPIONSHIP_CONFIG.registrationFeeFormatted} UPI registration to ${CHAMPIONSHIP_CONFIG.upiId} within 24 hours to lock your seat for the ${CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted} monthly championship. Unpaid accounts are automatically blocked permanently after 24 hours.`,
-        smsPreview: true,
-      });
+    // Guaranteed idempotent welcome + admin signup notification (fixes missed alerts when
+    // signInWithGoogleAccount creates users/{uid} before evaluateLearnerAccount runs)
+    const createdWelcome = await createDeterministicNotification(`welcome_${user.uid}`, {
+      recipientUid: user.uid,
+      recipientEmail: user.email ?? '',
+      kind: 'welcome',
+      title: 'Welcome to NEXATHON — 24-Hour Payment Window Started',
+      body: `Complete your ${CHAMPIONSHIP_CONFIG.registrationFeeFormatted} UPI registration to ${CHAMPIONSHIP_CONFIG.upiId} within 24 hours to lock your seat for the ${CHAMPIONSHIP_CONFIG.monthlyPrizeFormatted} monthly championship. Unpaid accounts are automatically blocked permanently after 24 hours.`,
+      smsPreview: true,
+    });
 
-      await createDeterministicNotification(`admin_signup_${user.uid}`, {
-        recipientUid: ADMIN_CHANNEL,
-        recipientEmail: CHAMPIONSHIP_CONFIG.adminEmail,
-        kind: 'admin_alert',
-        title: `New Learner Signed Up: ${user.displayName ?? user.email}`,
-        body: `${user.email} registered via Google. 24-hour payment deadline expires at ${new Date(paymentDeadlineMs).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST.`,
-      });
+    await createDeterministicNotification(`admin_signup_${user.uid}`, {
+      recipientUid: ADMIN_CHANNEL,
+      recipientEmail: CHAMPIONSHIP_CONFIG.adminEmail,
+      kind: 'admin_alert',
+      title: `New Learner Signed Up: ${user.displayName ?? user.email}`,
+      body: `${user.email} registered via Google. 24-hour payment deadline expires at ${new Date(paymentDeadlineMs).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST.`,
+    });
 
+    if (isNewSignup || createdWelcome) {
       void recordAuditLog(
         user.email ?? 'unknown',
         'participant',

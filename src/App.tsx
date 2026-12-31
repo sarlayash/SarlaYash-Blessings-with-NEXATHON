@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   CHAMPIONSHIP_CONFIG,
@@ -47,6 +47,7 @@ export default function App() {
   const [notifications, setNotifications] = useState<InAppNotification[]>([]);
   const [issuedCredentials, setIssuedCredentials] = useState<CredentialRecord[]>([]);
   const [testBusy, setTestBusy] = useState(false);
+  const crossedThresholdsRef = useRef<Set<string>>(new Set());
 
   const [authNotice, setAuthNotice] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
@@ -94,6 +95,7 @@ export default function App() {
 
   const refreshAccountLifecycle = useCallback(async (user: User | null) => {
     if (!user) {
+      crossedThresholdsRef.current.clear();
       setStanding(null);
       setNotifications([]);
       setIssuedCredentials([]);
@@ -101,8 +103,9 @@ export default function App() {
     }
     const activeSession = AccountSessionFactory.fromFirebaseUser(user);
     const admin = activeSession.canAccessAdminConsole();
-    const [evaluated, inbox, ownedCreds] = await Promise.all([
-      evaluateLearnerAccount(user),
+    // Evaluate first so welcome, reminder (12h/6h/1h), and block alerts exist before inbox fetch
+    const evaluated = await evaluateLearnerAccount(user);
+    const [inbox, ownedCreds] = await Promise.all([
       fetchNotificationsForUser(user.uid, admin),
       admin
         ? Promise.resolve<CredentialRecord[]>([])
@@ -146,13 +149,32 @@ export default function App() {
 
   // Tick real IST Date & Time clock and unpaid learner 24-hour countdown every second
   useEffect(() => {
+    const H12 = 12 * 60 * 60 * 1000;
+    const H6 = 6 * 60 * 60 * 1000;
+    const H1 = 1 * 60 * 60 * 1000;
     const interval = window.setInterval(() => {
       setIstStatus(getISTStatus());
       setStanding((prev) => {
         if (!prev || prev.statusLabel !== 'unpaid_active') return prev;
         const remainingMs = Math.max(0, prev.paymentDeadlineMs - Date.now());
+        if (currentUser) {
+          const checkThreshold = (label: string, ms: number) => {
+            const key = `${currentUser.uid}_${label}`;
+            if (remainingMs > 0 && remainingMs <= ms && !crossedThresholdsRef.current.has(key)) {
+              crossedThresholdsRef.current.add(key);
+              void refreshAccountLifecycle(currentUser);
+            }
+          };
+          checkThreshold('12h', H12);
+          checkThreshold('6h', H6);
+          checkThreshold('1h', H1);
+        }
         if (remainingMs === 0 && currentUser) {
-          void refreshAccountLifecycle(currentUser);
+          const expiredKey = `${currentUser.uid}_expired`;
+          if (!crossedThresholdsRef.current.has(expiredKey)) {
+            crossedThresholdsRef.current.add(expiredKey);
+            void refreshAccountLifecycle(currentUser);
+          }
           return { ...prev, remainingMs: 0, blocked: true, statusLabel: 'blocked' };
         }
         return { ...prev, remainingMs };
