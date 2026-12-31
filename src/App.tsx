@@ -338,6 +338,10 @@ export default function App() {
     setIssuedCredentials((prev) => [record, ...prev.filter((item) => item.id !== record.id)]);
   }, []);
 
+  const handleCloseTutorial = useCallback(() => {
+    setTutorialOpen(false);
+  }, []);
+
   const curtainElement = (
     <RoyalCurtain
       mode={curtainMode}
@@ -497,7 +501,7 @@ export default function App() {
         }}
       />
 
-      <TutorialModal open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
+      <TutorialModal open={tutorialOpen} onClose={handleCloseTutorial} />
       {curtainElement}
     </div>
   );

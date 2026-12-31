@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   ExternalLink,
@@ -31,7 +31,7 @@ interface TutorialModalProps {
 
 const LANG_ORDER: IntroLanguage[] = ['en', 'hi', 'hinglish'];
 
-export function TutorialModal({ open, onClose }: TutorialModalProps) {
+export const TutorialModal = memo(function TutorialModal({ open, onClose }: TutorialModalProps) {
   const [lang, setLang] = useState<IntroLanguage>('en');
   const [playing, setPlaying] = useState(true);
   const [muted, setMuted] = useState(false);
@@ -45,6 +45,8 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
   const [lastFilename, setLastFilename] = useState('');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const timelines = useMemo(
     () => ({
@@ -96,10 +98,20 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
     const video = videoRef.current;
     if (video) video.pause();
     setPlaying(false);
-    onClose();
-  }, [onClose]);
+    onCloseRef.current();
+  }, []);
 
-  // Reset & auto-play on open or language switch + Escape close (no redundant video.load())
+  // Separate Escape-key listener so it never interferes with video playback
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, handleClose]);
+
+  // Reset & auto-play ONLY when modal opens or language changes
   useEffect(() => {
     if (!open) {
       const video = videoRef.current;
@@ -108,32 +120,30 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
       return;
     }
 
+    const meta = INTRO_LANGUAGES[lang];
     setVideoNotice('');
     setVideoError('');
     setCurrentTime(0);
-    setDuration(activeMeta.realTotalSec);
+    setDuration(meta.realTotalSec);
 
     const raf = window.requestAnimationFrame(() => {
       const video = videoRef.current;
       if (video) {
-        try {
-          video.currentTime = 0;
-        } catch {
-          // Video metadata may still be loading
+        if (video.currentTime > 0.25) {
+          try {
+            video.currentTime = 0;
+          } catch {
+            // Video metadata may still be loading
+          }
         }
         void attemptAutoPlay(video);
       }
     });
 
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
-    };
-    window.addEventListener('keydown', onKey);
     return () => {
       window.cancelAnimationFrame(raf);
-      window.removeEventListener('keydown', onKey);
     };
-  }, [open, lang, activeMeta.realTotalSec, attemptAutoPlay, handleClose]);
+  }, [open, lang, attemptAutoPlay]);
 
   const handleTogglePlay = async () => {
     const video = videoRef.current;
@@ -511,4 +521,4 @@ export function TutorialModal({ open, onClose }: TutorialModalProps) {
       </div>
     </div>
   );
-}
+});
