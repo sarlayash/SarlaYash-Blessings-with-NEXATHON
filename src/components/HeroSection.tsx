@@ -73,7 +73,7 @@ export function HeroSection({
                   className="inline-flex items-center gap-1.5 font-medium text-[#8A611C] hover:text-[#0E1726] transition-colors cursor-pointer"
                 >
                   <Play className="w-3.5 h-3.5" />
-                  Guided Tour (EN / हिन्दी)
+                  Intro Video (EN / हिन्दी / Hinglish)
                 </button>
                 <span aria-hidden="true">·</span>
                 <button

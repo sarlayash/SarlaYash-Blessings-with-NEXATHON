@@ -421,6 +421,8 @@ export interface TutorialSlide {
   bodyEn: string;
   titleHi: string;
   bodyHi: string;
+  titleHinglish: string;
+  bodyHinglish: string;
   image: string;
 }
 
@@ -431,6 +433,8 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     bodyEn: 'SarlaYash Blessings with NEXATHON is a monthly global career-readiness championship powered by Kapil, awarding ₹11,000 every month.',
     titleHi: 'NEXATHON में आपका स्वागत है',
     bodyHi: 'सरलायश ब्लेसिंग्स विथ NEXATHON एक मासिक वैश्विक करियर-रेडीनेस चैंपियनशिप है, जिसमें हर महीने ₹11,000 का पुरस्कार दिया जाता है।',
+    titleHinglish: 'NEXATHON mein aapka swagat hai',
+    bodyHinglish: 'SarlaYash Blessings with NEXATHON ek monthly global career-readiness championship hai, Powered by Kapil, jahan har mahine ₹11,000 ka prize award diya jata hai.',
     image: heroHallImg,
   },
   {
@@ -439,22 +443,28 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     bodyEn: 'Choose one of six specialist tracks combining quantitative aptitude, hands-on engineering rigor, and structured communication.',
     titleHi: 'अपना ट्रैक चुनें',
     bodyHi: 'छह विशेषज्ञ ट्रैक्स में से एक चुनें जो एप्टीट्यूड, तकनीकी कौशल और प्रभावी संवाद का मूल्यांकन करते हैं।',
+    titleHinglish: 'Apna Specialist Track Chunein',
+    bodyHinglish: 'Chhe specialist tracks mein se apna arena select karein, jahan aptitude, practical engineering skills, aur clear communication ka assessment hota hai.',
     image: bannerBackdropImg,
   },
   {
     step: '03 / 06',
     titleEn: 'Verify Your Entry',
-    bodyEn: 'Sign in with Google between the 1st and 25th (9:00 AM–6:00 PM IST), pay ₹199 via UPI, and submit your UTR reference for manual verification.',
+    bodyEn: 'Sign in with Google between the 1st and 25th (9:00 AM–6:00 PM IST), pay ₹199 via UPI, and submit your 12-digit UTR reference for verification.',
     titleHi: 'अपना पंजीकरण सत्यापित करें',
-    bodyHi: '1 से 25 तारीख (सुबह 9 से शाम 6 बजे IST) के बीच Google से साइन इन करें, ₹199 का UPI भुगतान करें और UTR दर्ज करें।',
+    bodyHi: '1 से 25 तारीख (सुबह 9 से शाम 6 बजे IST) के बीच Google से साइन इन करें, ₹199 का UPI भुगतान करें और अपना 12-अंकों का UTR दर्ज करें।',
+    titleHinglish: 'Apni Entry Verify Karein',
+    bodyHinglish: 'Har mahine 1 se 25 tarikh, subah 9 se shaam 6 baje IST ke beech Google se sign in karein, ₹199 UPI payment karein, aur apna 12-digit UTR submit karein.',
     image: officialLogoImg,
   },
   {
     step: '04 / 06',
     titleEn: 'Track Your Readiness',
-    bodyEn: 'Monitor confirmation status, notifications, and your once-per-month editable profile inside your personal dashboard.',
+    bodyEn: 'Monitor confirmation status, official payment receipts, in-app notifications, and your monthly profile inside your personal dashboard.',
     titleHi: 'अपनी तैयारी पर नज़र रखें',
-    bodyHi: 'अपने डैशबोर्ड में पंजीकरण पुष्टि, सूचनाएँ और मासिक प्रोफ़ाइल विवरण आसानी से देखें।',
+    bodyHi: 'अपने डैशबोर्ड में पंजीकरण पुष्टि, आधिकारिक भुगतान रसीद, सूचनाएँ और मासिक प्रोफ़ाइल विवरण आसानी से देखें।',
+    titleHinglish: 'Apni Progress Track Karein',
+    bodyHinglish: 'Apne personal dashboard mein confirmation status, official payment receipt, in-app notifications, aur monthly profile aasaani se track karein.',
     image: heroHallImg,
   },
   {
@@ -462,7 +472,9 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     titleEn: 'The 180-Minute Sitting',
     bodyEn: 'Complete the three-hour virtual assessment with discipline and integrity. Final rankings follow automated and human review.',
     titleHi: '180 मिनट की परीक्षा',
-    bodyHi: 'ईमानदारी और अनुशासन के साथ तीन घंटे की ऑनलाइन चुनौती पूरी करें।',
+    bodyHi: 'ईमानदारी और अनुशासन के साथ तीन घंटे की ऑनलाइन चुनौती पूरी करें। अंतिम परिणाम स्वचालित और मानवीय समीक्षा के बाद घोषित किए जाते हैं।',
+    titleHinglish: '180-Minute ki Challenge',
+    bodyHinglish: 'Poori imaandari aur discipline ke saath teen ghante ki virtual assessment complete karein. Final rankings automated aur human review ke baad announce hoti hain.',
     image: bannerBackdropImg,
   },
   {
@@ -470,7 +482,9 @@ export const TUTORIAL_SLIDES: TutorialSlide[] = [
     titleEn: 'Permanent Recognition',
     bodyEn: 'Approved champions receive the ₹11,000 monthly prize, official badge pack, QR-verified Certificate of Championship, and signed Letter of Recognition.',
     titleHi: 'स्थायी वैश्विक सम्मान',
-    bodyHi: 'विजेता को ₹11,000 नकद पुरस्कार, आधिकारिक बैज, QR-सत्यापित प्रमाणपत्र और सम्मान पत्र प्राप्त होता है।',
+    bodyHi: 'विजेता को ₹11,000 नकद पुरस्कार, आधिकारिक बैज, QR-सत्यापित प्रमाणपत्र और हस्ताक्षरित सम्मान पत्र प्राप्त होता है।',
+    titleHinglish: 'Permanent Global Recognition',
+    bodyHinglish: 'Approved champions ko ₹11,000 monthly prize, official digital badge pack, QR-verified Certificate, aur signed Letter of Recognition diya jata hai.',
     image: officialLogoImg,
   },
 ];
