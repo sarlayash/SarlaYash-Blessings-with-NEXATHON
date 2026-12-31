@@ -235,21 +235,36 @@ export default function App() {
         second: '2-digit',
         hour12: true,
       });
+      if (!currentUser) {
+        setNotifications((prev) => [
+          {
+            id: `local-${Date.now()}`,
+            recipientUid: 'guest-preview',
+            recipientEmail: 'guest@preview',
+            kind: 'test',
+            title: `Preview Notification (${timeStr} IST)`,
+            body: 'Sign in with Google to receive live account alerts, 24-hour payment reminders, and official auto-receipts.',
+            read: false,
+            createdAtMs: Date.now(),
+            smsPreview: false,
+          },
+          ...prev,
+        ]);
+        return;
+      }
       const created = await sendAdHocNotification({
-        recipientUid: adminChannel
-          ? ADMIN_CHANNEL
-          : currentUser?.uid ?? 'guest-preview',
+        recipientUid: adminChannel ? ADMIN_CHANNEL : currentUser.uid,
         recipientEmail: adminChannel
           ? CHAMPIONSHIP_CONFIG.adminEmail
-          : currentUser?.email ?? 'guest@preview',
+          : currentUser.email ?? '',
         kind: 'test',
         title: adminChannel
           ? `Admin Test Alert (${timeStr} IST)`
           : `Participant Test Reminder (${timeStr} IST)`,
         body: adminChannel
-          ? `In-app alerts verified for ${CHAMPIONSHIP_CONFIG.adminEmail}. New Google sign-ups, UTR submissions, and 24-hour auto-blocks deliver here automatically.`
-          : `Your in-app notification channel is active. You will receive automatic 12h, 6h, and 1h payment reminders before the 24-hour lock window closes.`,
-        smsPreview: true,
+          ? `In-app alerts verified for ${CHAMPIONSHIP_CONFIG.adminEmail}. New Google sign-ups, UTR submissions, auto-receipts, and 24-hour auto-blocks deliver here automatically.`
+          : `Your in-app notification channel is active. You will receive automatic 12h, 6h, 1h payment reminders and official payment receipts here.`,
+        smsPreview: !adminChannel,
       });
       setNotifications((prev) => [created, ...prev]);
     } finally {
@@ -380,6 +395,11 @@ export default function App() {
             onNotificationCreated={(notif) =>
               setNotifications((prev) => [notif, ...prev])
             }
+            onRefreshNotifications={() => {
+              if (currentUser) {
+                void fetchNotificationsForUser(currentUser.uid, true).then(setNotifications);
+              }
+            }}
             onOpenPublicSite={() => handleNavigate('top')}
             onOpenCredentialStudio={() => handleNavigate('credentials')}
             onEditionsChanged={setEditions}

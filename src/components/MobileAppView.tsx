@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Award,
@@ -37,10 +37,13 @@ import {
   downloadCertificatePdf,
   downloadCertificatePng,
   downloadLorPdf,
+  downloadPaymentReceiptPdf,
 } from '../lib/exporters';
 import {
+  fetchUserRegistrations,
   lookupRecognitionFromFirebase,
   submitRegistrationToFirebase,
+  type RegistrationRecord,
 } from '../lib/firebase';
 import {
   formatCountdown,
@@ -119,6 +122,15 @@ export function MobileAppView({
   const [verifyChecked, setVerifyChecked] = useState(false);
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [vaultBusyId, setVaultBusyId] = useState<string | null>(null);
+  const [myRegistrations, setMyRegistrations] = useState<RegistrationRecord[]>([]);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setMyRegistrations([]);
+      return;
+    }
+    void fetchUserRegistrations(currentUser.uid).then(setMyRegistrations);
+  }, [currentUser]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -226,6 +238,7 @@ export function MobileAppView({
           text: `Payment reference ${utrCheck.normalized} submitted (no screenshot required). Your 24-hour auto-block timer is paused pending Admin verification.`,
         });
         setUtr('');
+        void fetchUserRegistrations(currentUser.uid).then(setMyRegistrations);
         onRefreshStanding();
       }
     } finally {
@@ -614,6 +627,52 @@ export function MobileAppView({
               </div>
             ) : (
               <>
+                {myRegistrations.length > 0 && (
+                  <div className={`border rounded-2xl p-4 space-y-3 ${cardCls}`}>
+                    <h3 className="text-xs font-mono tracking-wider text-[#8A611C]">
+                      MY REGISTRATIONS &amp; RECEIPTS ({myRegistrations.length})
+                    </h3>
+                    <div className="divide-y divide-current/10 text-xs">
+                      {myRegistrations.map((reg) => (
+                        <div key={reg.id} className="py-3 space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-semibold">{reg.edition}</p>
+                            <span
+                              className={`font-mono text-[10px] font-semibold shrink-0 ${
+                                reg.paymentStatus === 'confirmed'
+                                  ? 'text-[#1E5631]'
+                                  : reg.paymentStatus === 'rejected'
+                                  ? 'text-[#8B261D]'
+                                  : 'text-[#8A611C]'
+                              }`}
+                            >
+                              {reg.paymentStatus.replace('_', ' ').toUpperCase()}
+                            </span>
+                          </div>
+                          <p className={`font-mono text-[11px] ${mutedCls}`}>
+                            UTR: {reg.utr} · {reg.track}
+                          </p>
+                          {reg.receiptNumber && (
+                            <p className="font-mono text-[11px] text-[#1E5631]">
+                              Receipt: {reg.receiptNumber}
+                            </p>
+                          )}
+                          {reg.paymentStatus === 'confirmed' && (
+                            <button
+                              type="button"
+                              onClick={() => void downloadPaymentReceiptPdf(reg)}
+                              className="mt-1 w-full min-h-[38px] text-[11px] font-semibold bg-[#0E1726] text-white rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              Download Receipt PDF
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className={`border rounded-2xl p-4 space-y-3 ${cardCls}`}>
                   <h3 className="text-xs font-mono tracking-wider text-[#8A611C]">
                     ISSUED CERTIFICATES &amp; LOR ({issuedCredentials.length})

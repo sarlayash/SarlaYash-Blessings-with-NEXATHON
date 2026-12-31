@@ -238,7 +238,8 @@ export class ParticipantAccountSession extends BaseAccountSession {
     issuedRecords: CredentialRecord[]
   ): boolean {
     if (!record) return false;
-    const matchInIssued = issuedRecords.find((item) => item.id === record.id) ?? record;
+    const matchInIssued = issuedRecords.find((item) => item.id === record.id);
+    if (!matchInIssued) return false;
     return this.matchesIssuedOwner(matchInIssued);
   }
 

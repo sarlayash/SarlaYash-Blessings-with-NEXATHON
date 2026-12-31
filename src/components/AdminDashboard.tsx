@@ -73,6 +73,7 @@ interface AdminDashboardProps {
   onMarkAllRead: () => void;
   onSendTestNotification: () => void;
   onNotificationCreated: (notif: InAppNotification) => void;
+  onRefreshNotifications?: () => void;
   onOpenPublicSite: () => void;
   onOpenCredentialStudio: () => void;
   onEditionsChanged: (editions: EditionRecord[]) => void;
@@ -111,6 +112,7 @@ export function AdminDashboard({
   onMarkAllRead,
   onSendTestNotification,
   onNotificationCreated,
+  onRefreshNotifications,
   onOpenPublicSite,
   onOpenCredentialStudio,
   onEditionsChanged,
@@ -364,6 +366,7 @@ export function AdminDashboard({
             : `Updated ${row.fullName} → ${STATUS_LABELS[nextStatus]} (participant notified in-app).`
         );
         void loadAll();
+        onRefreshNotifications?.();
       } else {
         setRegNotice('Update failed. Confirm firestore.rules allow admin updates.');
       }
@@ -395,6 +398,7 @@ export function AdminDashboard({
       setSelectedIds(new Set());
       void loadRegistrationsFirstPage();
       void loadAll();
+      onRefreshNotifications?.();
     } finally {
       setRegBusy(false);
     }

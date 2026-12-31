@@ -267,6 +267,10 @@ export function RegistrationPortal({
           text: `Registration recorded for ${payload.edition} (Record ID: ${res.key ?? 'pending'} · UTR: ${payload.utr}). Your 24-hour auto-block timer is paused while the administrator verifies your payment.`,
         });
         setUtr('');
+        setReceiptFileName('');
+        setReceiptSizeBytes(undefined);
+        const fileEl = document.getElementById('reg-receipt') as HTMLInputElement | null;
+        if (fileEl) fileEl.value = '';
         void fetchUserRegistrations(currentUser.uid).then(setMyRegistrations);
         onRefreshStanding();
       }

@@ -257,7 +257,9 @@ export async function evaluateLearnerAccount(user: User): Promise<LearnerStandin
           typeof data.paymentDeadlineMs === 'number'
             ? data.paymentDeadlineMs
             : signupAtMs + TWENTY_FOUR_HOURS_MS;
-        blocked = Boolean(data.blocked);
+        paymentConfirmed = Boolean(data.paymentConfirmed);
+        hasSubmittedPayment = Boolean(data.hasSubmittedPayment) || paymentConfirmed;
+        blocked = paymentConfirmed ? false : Boolean(data.blocked);
         blockedReason = data.blockedReason ? String(data.blockedReason) : '';
         blockedAtMs = data.blockedAtMs ? Number(data.blockedAtMs) : undefined;
         // Backfill missing metadata for legacy user docs once so Admin always sees them

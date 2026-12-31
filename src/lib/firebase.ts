@@ -320,6 +320,32 @@ function toTimestampMs(val: unknown): number {
 
 export async function fetchUserRegistrations(uid: string): Promise<RegistrationRecord[]> {
   if (!firestoreInstance || !uid) return [];
+  const mapReg = (id: string, data: Record<string, unknown>): RegistrationRecord => ({
+    id,
+    uid: String(data.uid ?? uid),
+    fullName: String(data.fullName ?? ''),
+    mobile: String(data.mobile ?? ''),
+    country: String(data.country ?? 'India'),
+    institution: String(data.institution ?? ''),
+    track: String(data.track ?? ''),
+    educationLevel: String(data.educationLevel ?? ''),
+    utr: String(data.utr ?? ''),
+    receiptFileName: data.receiptFileName ? String(data.receiptFileName) : undefined,
+    editionId: String(data.editionId ?? 'nexathon-2027-01'),
+    edition: String(data.edition ?? CHAMPIONSHIP_CONFIG.edition),
+    fee: Number(data.fee ?? CHAMPIONSHIP_CONFIG.registrationFee),
+    email: String(data.email ?? ''),
+    paymentStatus: (data.paymentStatus as PaymentStatus) ?? 'pending_verification',
+    submittedAtMs: toTimestampMs(data.submittedAtMs ?? data.submittedAt),
+    verifiedBy: data.verifiedBy ? String(data.verifiedBy) : undefined,
+    verifiedAtMs: typeof data.verifiedAtMs === 'number' ? data.verifiedAtMs : undefined,
+    verifiedAtDisplay: data.verifiedAtDisplay ? String(data.verifiedAtDisplay) : undefined,
+    receiptNumber: data.receiptNumber ? String(data.receiptNumber) : undefined,
+    adminNote: data.adminNote ? String(data.adminNote) : undefined,
+    score: data.score ? String(data.score) : undefined,
+    disqualified: Boolean(data.disqualified),
+  });
+
   try {
     const q = query(
       collection(firestoreInstance, 'registrations'),
@@ -328,36 +354,22 @@ export async function fetchUserRegistrations(uid: string): Promise<RegistrationR
       limit(25)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      return {
-        id: d.id,
-        uid: String(data.uid ?? uid),
-        fullName: String(data.fullName ?? ''),
-        mobile: String(data.mobile ?? ''),
-        country: String(data.country ?? 'India'),
-        institution: String(data.institution ?? ''),
-        track: String(data.track ?? ''),
-        educationLevel: String(data.educationLevel ?? ''),
-        utr: String(data.utr ?? ''),
-        receiptFileName: data.receiptFileName ? String(data.receiptFileName) : undefined,
-        editionId: String(data.editionId ?? 'nexathon-2027-01'),
-        edition: String(data.edition ?? CHAMPIONSHIP_CONFIG.edition),
-        fee: Number(data.fee ?? CHAMPIONSHIP_CONFIG.registrationFee),
-        email: String(data.email ?? ''),
-        paymentStatus: (data.paymentStatus as PaymentStatus) ?? 'pending_verification',
-        submittedAtMs: toTimestampMs(data.submittedAtMs ?? data.submittedAt),
-        verifiedBy: data.verifiedBy ? String(data.verifiedBy) : undefined,
-        verifiedAtMs: typeof data.verifiedAtMs === 'number' ? data.verifiedAtMs : undefined,
-        verifiedAtDisplay: data.verifiedAtDisplay ? String(data.verifiedAtDisplay) : undefined,
-        receiptNumber: data.receiptNumber ? String(data.receiptNumber) : undefined,
-        adminNote: data.adminNote ? String(data.adminNote) : undefined,
-        score: data.score ? String(data.score) : undefined,
-        disqualified: Boolean(data.disqualified),
-      };
-    });
+    return snap.docs.map((d) => mapReg(d.id, d.data() as Record<string, unknown>));
   } catch {
-    return [];
+    // Graceful fallback if composite index (uid + submittedAtMs) is not deployed yet
+    try {
+      const fallbackQ = query(
+        collection(firestoreInstance, 'registrations'),
+        where('uid', '==', uid),
+        limit(50)
+      );
+      const snap = await getDocs(fallbackQ);
+      return snap.docs
+        .map((d) => mapReg(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.submittedAtMs - a.submittedAtMs);
+    } catch {
+      return [];
+    }
   }
 }
 
@@ -734,13 +746,17 @@ export async function searchRegistrationExact(term: string): Promise<Registratio
     const col = collection(firestoreInstance, 'registrations');
     const queries = [
       getDocs(query(col, where('utr', '==', clean.toUpperCase()), limit(10))),
+      getDocs(query(col, where('receiptNumber', '==', clean.toUpperCase()), limit(5))),
       getDocs(query(col, where('email', '==', clean.toLowerCase()), limit(10))),
       getDoc(doc(firestoreInstance, 'registrations', clean)),
     ];
-    const [utrSnap, emailSnap, idSnap] = await Promise.allSettled(queries);
+    const [utrSnap, rcptSnap, emailSnap, idSnap] = await Promise.allSettled(queries);
 
     if (utrSnap.status === 'fulfilled' && 'docs' in utrSnap.value) {
       utrSnap.value.docs.forEach((d) => results.set(d.id, parseDoc(d)));
+    }
+    if (rcptSnap.status === 'fulfilled' && 'docs' in rcptSnap.value) {
+      rcptSnap.value.docs.forEach((d) => results.set(d.id, parseDoc(d)));
     }
     if (emailSnap.status === 'fulfilled' && 'docs' in emailSnap.value) {
       emailSnap.value.docs.forEach((d) => results.set(d.id, parseDoc(d)));
