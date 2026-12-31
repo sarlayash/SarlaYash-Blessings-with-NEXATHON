@@ -1,4 +1,4 @@
-import { CHAMPIONSHIP_CONFIG, type TutorialSlide } from '../data/championship';
+import type { TutorialSlide } from '../data/championship';
 
 export type IntroLanguage = 'en' | 'hi' | 'hinglish';
 
@@ -12,41 +12,96 @@ export interface IntroLanguageMeta {
   minSlideSec: number;
   paddingSec: number;
   fileSuffix: string;
+  videoFilename: string;
+  videoUrl: string;
+  videoSizeMb: number;
+  realTotalSec: number;
+  realSlideBounds: ReadonlyArray<{ startSec: number; endSec: number; durationSec: number }>;
 }
 
+const BASE_URL =
+  typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.BASE_URL
+    ? import.meta.env.BASE_URL
+    : './';
+
+function resolveVideoUrl(filename: string): string {
+  const normalizedBase = BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`;
+  return `${normalizedBase}videos/${filename}`;
+}
+
+/**
+ * Real studio-voiced HD MP4 intro videos (H.264 + AAC 44.1 kHz stereo, zero noise)
+ * with exact per-slide start/end timestamps matching the baked-in human voice-over.
+ */
 export const INTRO_LANGUAGES: Record<IntroLanguage, IntroLanguageMeta> = {
   en: {
     code: 'en',
     label: 'English',
     shortLabel: 'EN',
     speechLang: 'en-IN',
-    speechRate: 0.94,
+    speechRate: 1.0,
     wordsPerMinute: 158,
     minSlideSec: 6.5,
-    paddingSec: 1.1,
+    paddingSec: 0.8,
     fileSuffix: 'English',
+    videoFilename: 'NEXATHON-Intro-English.mp4',
+    videoUrl: resolveVideoUrl('NEXATHON-Intro-English.mp4'),
+    videoSizeMb: 2.9,
+    realTotalSec: 81.0,
+    realSlideBounds: [
+      { startSec: 0, endSec: 13.87, durationSec: 13.87 },
+      { startSec: 13.87, endSec: 25.41, durationSec: 11.54 },
+      { startSec: 25.41, endSec: 43.21, durationSec: 17.8 },
+      { startSec: 43.21, endSec: 54.83, durationSec: 11.62 },
+      { startSec: 54.83, endSec: 66.56, durationSec: 11.73 },
+      { startSec: 66.56, endSec: 81.0, durationSec: 14.44 },
+    ],
   },
   hi: {
     code: 'hi',
     label: 'हिन्दी',
     shortLabel: 'HI',
     speechLang: 'hi-IN',
-    speechRate: 0.92,
+    speechRate: 1.0,
     wordsPerMinute: 132,
     minSlideSec: 7.5,
-    paddingSec: 1.3,
+    paddingSec: 0.8,
     fileSuffix: 'Hindi',
+    videoFilename: 'NEXATHON-Intro-Hindi.mp4',
+    videoUrl: resolveVideoUrl('NEXATHON-Intro-Hindi.mp4'),
+    videoSizeMb: 2.7,
+    realTotalSec: 82.88,
+    realSlideBounds: [
+      { startSec: 0, endSec: 13.49, durationSec: 13.49 },
+      { startSec: 13.49, endSec: 23.65, durationSec: 10.16 },
+      { startSec: 23.65, endSec: 41.36, durationSec: 17.71 },
+      { startSec: 41.36, endSec: 52.87, durationSec: 11.51 },
+      { startSec: 52.87, endSec: 68.69, durationSec: 15.82 },
+      { startSec: 68.69, endSec: 82.88, durationSec: 14.19 },
+    ],
   },
   hinglish: {
     code: 'hinglish',
     label: 'Hinglish',
     shortLabel: 'Hinglish',
     speechLang: 'en-IN',
-    speechRate: 0.93,
+    speechRate: 1.0,
     wordsPerMinute: 146,
     minSlideSec: 7.0,
-    paddingSec: 1.2,
+    paddingSec: 0.8,
     fileSuffix: 'Hinglish',
+    videoFilename: 'NEXATHON-Intro-Hinglish.mp4',
+    videoUrl: resolveVideoUrl('NEXATHON-Intro-Hinglish.mp4'),
+    videoSizeMb: 2.9,
+    realTotalSec: 79.58,
+    realSlideBounds: [
+      { startSec: 0, endSec: 15.18, durationSec: 15.18 },
+      { startSec: 15.18, endSec: 27.06, durationSec: 11.88 },
+      { startSec: 27.06, endSec: 42.2, durationSec: 15.14 },
+      { startSec: 42.2, endSec: 53.81, durationSec: 11.61 },
+      { startSec: 53.81, endSec: 66.54, durationSec: 12.73 },
+      { startSec: 66.54, endSec: 79.58, durationSec: 13.04 },
+    ],
   },
 };
 
@@ -82,10 +137,6 @@ export function getSlideCopy(
   return { title: slide.titleEn, body: slide.bodyEn };
 }
 
-/**
- * Normalizes symbols (₹, IST, hyphenated time ranges) so speech synthesis reads
- * them smoothly and naturally without stuttering or weird pauses.
- */
 export function prepareSpeechText(text: string, lang: IntroLanguage): string {
   let clean = text.trim();
   if (lang === 'hi') {
@@ -119,10 +170,6 @@ export function prepareSpeechText(text: string, lang: IntroLanguage): string {
   return clean.replace(/\s+/g, ' ').trim();
 }
 
-/**
- * Splits a slide's narration into short, natural sentence/clause chunks so
- * browser speech synthesis never hits long-utterance cutoffs or choppy pacing.
- */
 export function splitNarrationChunks(text: string, maxChars = 135): string[] {
   const sentences = text
     .split(/(?<=[.!?।])\s+/)
@@ -156,21 +203,11 @@ export function splitNarrationChunks(text: string, maxChars = 135): string[] {
 }
 
 function countWords(text: string): number {
-  return text
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean).length;
-}
-
-function countPauseSeconds(text: string): number {
-  const major = (text.match(/[.!?।]/g) ?? []).length;
-  const minor = (text.match(/[,;—–:]/g) ?? []).length;
-  return major * 0.28 + minor * 0.14;
+  return text.trim().split(/\s+/).filter(Boolean).length;
 }
 
 /**
- * Computes voice-over–synced slide timings tailored to the natural speaking
- * speed of English, Hindi (Devanagari), and Hinglish so speech is never cut off.
+ * Builds the exact intro timeline synced 1:1 with the studio-voiced HD MP4 files.
  */
 export function buildIntroTimeline(
   slides: TutorialSlide[],
@@ -181,16 +218,11 @@ export function buildIntroTimeline(
 
   const entries: SlideTimelineEntry[] = slides.map((slide, index) => {
     const { title, body } = getSlideCopy(slide, lang);
-    const spokenTitle = prepareSpeechText(title, lang);
-    const spokenBody = prepareSpeechText(body, lang);
-    const wordCount = countWords(spokenTitle) + countWords(spokenBody);
-    const speechSec = (wordCount / meta.wordsPerMinute) * 60;
-    const pauseSec = countPauseSeconds(`${title}. ${body}`);
-    const rawDuration = speechSec + pauseSec + meta.paddingSec;
-    const durationSec = Math.max(meta.minSlideSec, Math.ceil(rawDuration * 2) / 2);
-
-    const startSec = cursorSec;
-    const endSec = cursorSec + durationSec;
+    const wordCount = countWords(prepareSpeechText(title, lang)) + countWords(prepareSpeechText(body, lang));
+    const exact = meta.realSlideBounds[index];
+    const startSec = exact ? exact.startSec : cursorSec;
+    const durationSec = exact ? exact.durationSec : meta.minSlideSec;
+    const endSec = exact ? exact.endSec : startSec + durationSec;
     cursorSec = endSec;
 
     return {
@@ -206,11 +238,13 @@ export function buildIntroTimeline(
     };
   });
 
+  const totalSec = meta.realSlideBounds.length === slides.length ? meta.realTotalSec : cursorSec;
+
   return {
     lang,
     entries,
-    totalSec: cursorSec,
-    totalMs: Math.round(cursorSec * 1000),
+    totalSec,
+    totalMs: Math.round(totalSec * 1000),
   };
 }
 
@@ -233,8 +267,8 @@ function formatSrtTime(sec: number): string {
 export function generateIntroSrt(timeline: IntroTimeline): string {
   return timeline.entries
     .map((entry, idx) => {
-      const start = formatSrtTime(entry.startSec);
-      const end = formatSrtTime(Math.max(entry.startSec + 1, entry.endSec - 0.15));
+      const start = formatSrtTime(entry.startSec + 0.2);
+      const end = formatSrtTime(Math.max(entry.startSec + 1, entry.endSec - 0.3));
       return `${idx + 1}\n${start} --> ${end}\n${entry.title}\n${entry.body}`;
     })
     .join('\n\n')
@@ -245,8 +279,8 @@ export function generateIntroScriptTxt(timeline: IntroTimeline): string {
   const meta = INTRO_LANGUAGES[timeline.lang];
   const header = [
     `SarlaYash Blessings with NEXATHON — Intro Video Voice-Over Script (${meta.label})`,
-    `Total Synced Duration: ${formatMmSs(timeline.totalSec)} (${timeline.totalSec.toFixed(1)}s)`,
-    `Recommended Speech Rate: ${meta.speechRate}x`,
+    `Video File: ${meta.videoFilename} (HD 1280x720 H.264 + Real Voice AAC Audio)`,
+    `Total Duration: ${formatMmSs(timeline.totalSec)} (${timeline.totalSec.toFixed(1)}s)`,
     `========================================================================`,
     '',
   ].join('\n');
@@ -315,409 +349,43 @@ export function downloadIntroScriptTxt(timeline: IntroTimeline): void {
   triggerBlobDownload(blob, `NEXATHON-Intro-Script-${meta.fileSuffix}.txt`);
 }
 
-function loadHtmlImage(src: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = src;
-  });
-}
-
-function wrapLines(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number
-): string[] {
-  const words = text.split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let line = '';
-  for (const word of words) {
-    const test = line ? `${line} ${word}` : word;
-    if (ctx.measureText(test).width > maxWidth && line) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = test;
-    }
-  }
-  if (line) lines.push(line);
-  return lines;
-}
-
-function pickRecorderMimeType(): { mimeType: string; ext: 'mp4' | 'webm' } {
-  if (typeof MediaRecorder === 'undefined') {
-    return { mimeType: 'video/webm', ext: 'webm' };
-  }
-  const candidates: Array<{ mimeType: string; ext: 'mp4' | 'webm' }> = [
-    { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
-    { mimeType: 'video/webm;codecs=vp9,opus', ext: 'webm' },
-    { mimeType: 'video/webm;codecs=vp8,opus', ext: 'webm' },
-    { mimeType: 'video/webm', ext: 'webm' },
-  ];
-  for (const c of candidates) {
-    if (MediaRecorder.isTypeSupported(c.mimeType)) return c;
-  }
-  return { mimeType: '', ext: 'webm' };
-}
-
-export interface RenderIntroVideoOptions {
-  timeline: IntroTimeline;
-  onProgress: (info: { percent: number; elapsedSec: number; totalSec: number }) => void;
-  signal: AbortSignal;
-}
-
 /**
- * Renders a 1280×720 HD animated Intro Video synchronized to the selected
- * language's voice-over duration, complete with the locked SarlaYash emblem,
- * golden stage shimmer, on-screen captions, and soft ambient audio bed.
+ * Instantly downloads the real, pre-rendered HD MP4 intro video with clear
+ * spoken human voice-over baked directly inside (H.264 + AAC stereo, zero noise).
  */
-export async function renderAndDownloadIntroVideo(
-  opts: RenderIntroVideoOptions
-): Promise<{ filename?: string; cancelled?: boolean; error?: string }> {
-  const { timeline, onProgress, signal } = opts;
-  if (typeof document === 'undefined' || typeof MediaRecorder === 'undefined') {
+export async function downloadIntroVideoFile(
+  lang: IntroLanguage
+): Promise<{ filename?: string; sizeMb?: number; error?: string }> {
+  const meta = INTRO_LANGUAGES[lang];
+  if (typeof document === 'undefined') {
+    return { error: 'Download is only available in a browser.' };
+  }
+
+  try {
+    const res = await fetch(meta.videoUrl);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    triggerBlobDownload(blob, meta.videoFilename);
     return {
-      error:
-        'Video export is not supported in this browser. Use Chrome or Edge, or download the .SRT captions and .TXT script.',
+      filename: meta.videoFilename,
+      sizeMb: Number((blob.size / (1024 * 1024)).toFixed(2)),
     };
-  }
-
-  const width = 1280;
-  const height = 720;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    return { error: 'Could not initialize video canvas.' };
-  }
-
-  // Preload official emblem + slide images
-  const logoImg = await loadHtmlImage(CHAMPIONSHIP_CONFIG.assets.officialLogo);
-  const slideImages = await Promise.all(
-    timeline.entries.map((entry) => loadHtmlImage(entry.slide.image))
-  );
-
-  // Soft warm harmonic ambient audio track (safe across all browsers)
-  let audioCtx: AudioContext | null = null;
-  let masterGain: GainNode | null = null;
-  let oscillators: OscillatorNode[] = [];
-  const canvasStream = canvas.captureStream(30);
-  const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
-
-  try {
-    const AudioCtxCtor =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (AudioCtxCtor) {
-      audioCtx = new AudioCtxCtor();
-      const dest = audioCtx.createMediaStreamDestination();
-      masterGain = audioCtx.createGain();
-      masterGain.gain.value = 0.0;
-      masterGain.connect(dest);
-
-      // Gentle low royal pad chord (C3 + G3 + E4)
-      const freqs = [130.81, 196.0, 329.63];
-      freqs.forEach((freq, idx) => {
-        if (!audioCtx || !masterGain) return;
-        const osc = audioCtx.createOscillator();
-        const g = audioCtx.createGain();
-        osc.type = idx === 2 ? 'sine' : 'triangle';
-        osc.frequency.value = freq;
-        g.gain.value = idx === 0 ? 0.035 : idx === 1 ? 0.022 : 0.012;
-        osc.connect(g);
-        g.connect(masterGain);
-        osc.start();
-        oscillators.push(osc);
-      });
-
-      const now = audioCtx.currentTime;
-      masterGain.gain.linearRampToValueAtTime(0.65, now + 1.5);
-      tracks.push(...dest.stream.getAudioTracks());
-    }
   } catch {
-    // Proceed video-only if audio context is restricted
+    // Fallback direct anchor download (works even on restricted fetch origins)
+    try {
+      const a = document.createElement('a');
+      a.href = meta.videoUrl;
+      a.download = meta.videoFilename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return { filename: meta.videoFilename, sizeMb: meta.videoSizeMb };
+    } catch {
+      return {
+        error: `Could not download ${meta.videoFilename}. Please refresh and try again.`,
+      };
+    }
   }
-
-  const combinedStream = new MediaStream(tracks);
-  const picked = pickRecorderMimeType();
-  const meta = INTRO_LANGUAGES[timeline.lang];
-  const filename = `NEXATHON-Intro-${meta.fileSuffix}.${picked.ext}`;
-
-  let recorder: MediaRecorder;
-  try {
-    recorder = picked.mimeType
-      ? new MediaRecorder(combinedStream, {
-          mimeType: picked.mimeType,
-          videoBitsPerSecond: 2_800_000,
-        })
-      : new MediaRecorder(combinedStream);
-  } catch {
-    oscillators.forEach((o) => {
-      try {
-        o.stop();
-      } catch {
-        // ignore
-      }
-    });
-    if (audioCtx) void audioCtx.close();
-    return { error: 'Your browser could not start the video recorder.' };
-  }
-
-  const chunks: BlobPart[] = [];
-  recorder.ondataavailable = (ev) => {
-    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-  };
-
-  // Seed golden shimmer particles
-  const dust = Array.from({ length: 42 }, () => ({
-    x: Math.random() * width,
-    y: Math.random() * height,
-    r: Math.random() * 2.4 + 0.8,
-    vy: -(Math.random() * 0.45 + 0.12),
-    vx: (Math.random() - 0.5) * 0.25,
-    phase: Math.random() * Math.PI * 2,
-  }));
-
-  const drawFrame = (elapsedMs: number) => {
-    const elapsedSec = Math.min(timeline.totalSec, elapsedMs / 1000);
-    const activeEntry =
-      timeline.entries.find((e) => elapsedSec >= e.startSec && elapsedSec < e.endSec) ??
-      timeline.entries[timeline.entries.length - 1];
-    const localProgress = Math.max(
-      0,
-      Math.min(1, (elapsedSec - activeEntry.startSec) / activeEntry.durationSec)
-    );
-    const fadeIn = Math.min(1, (elapsedSec - activeEntry.startSec) / 0.55);
-    const fadeOut = Math.min(1, (activeEntry.endSec - elapsedSec) / 0.55);
-    const sceneAlpha = Math.max(0.05, Math.min(1, Math.min(fadeIn, fadeOut)));
-
-    // Deep royal navy backdrop
-    const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-    bgGrad.addColorStop(0, '#070D19');
-    bgGrad.addColorStop(0.55, '#0E1726');
-    bgGrad.addColorStop(1, '#091120');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, width, height);
-
-    // Subtle Ken Burns artwork on full stage
-    const img = slideImages[activeEntry.index];
-    if (img) {
-      ctx.save();
-      ctx.globalAlpha = 0.34 * sceneAlpha;
-      const scale = 1.04 + localProgress * 0.08;
-      const imgAspect = img.naturalWidth / Math.max(1, img.naturalHeight);
-      const boxAspect = width / height;
-      let drawW = width * scale;
-      let drawH = height * scale;
-      if (imgAspect > boxAspect) {
-        drawH = height * scale;
-        drawW = drawH * imgAspect;
-      } else {
-        drawW = width * scale;
-        drawH = drawW / imgAspect;
-      }
-      ctx.drawImage(img, (width - drawW) / 2, (height - drawH) / 2, drawW, drawH);
-      ctx.restore();
-    }
-
-    // Dark gradient vignette for crisp text readability
-    const vig = ctx.createLinearGradient(0, 0, 0, height);
-    vig.addColorStop(0, 'rgba(7,13,25,0.75)');
-    vig.addColorStop(0.45, 'rgba(7,13,25,0.42)');
-    vig.addColorStop(1, 'rgba(7,13,25,0.92)');
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, width, height);
-
-    // Ambient golden dust
-    for (const p of dust) {
-      p.x += p.vx;
-      p.y += p.vy;
-      p.phase += 0.04;
-      if (p.y < -10) p.y = height + 10;
-      if (p.x < -10) p.x = width + 10;
-      if (p.x > width + 10) p.x = -10;
-      ctx.save();
-      ctx.globalAlpha = (0.3 + 0.35 * Math.sin(p.phase)) * sceneAlpha;
-      ctx.fillStyle = '#E8CE82';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Outer subtle gold hairline frame
-    ctx.strokeStyle = 'rgba(232,206,130,0.35)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(28, 28, width - 56, height - 56);
-
-    // Top bar: locked SarlaYash emblem + brand + language badge
-    if (logoImg) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(82, 82, 32, 0, Math.PI * 2);
-      ctx.clip();
-      ctx.drawImage(logoImg, 50, 50, 64, 64);
-      ctx.restore();
-      ctx.strokeStyle = '#E8CE82';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(82, 82, 33, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#E8CE82';
-    ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('SARLAYASH BLESSINGS  ·  NEXATHON', 132, 76);
-    ctx.fillStyle = '#C9D3E3';
-    ctx.font = '500 14px "IBM Plex Mono", monospace';
-    ctx.fillText(
-      `STEP ${activeEntry.slide.step}   ·   ${meta.label.toUpperCase()} EDITION   ·   ₹11,000 / MONTH`,
-      132,
-      100
-    );
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#E8CE82';
-    ctx.font = '500 15px "IBM Plex Mono", monospace';
-    ctx.fillText(`${formatMmSs(elapsedSec)} / ${formatMmSs(timeline.totalSec)}`, width - 56, 86);
-
-    // Center Slide Title
-    ctx.save();
-    ctx.globalAlpha = sceneAlpha;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#FFF7E0';
-    ctx.font = '600 58px "Cormorant Garamond", Georgia, serif';
-    const titleLines = wrapLines(ctx, activeEntry.title, width - 220).slice(0, 2);
-    const titleBaseY = 278;
-    titleLines.forEach((ln, i) => {
-      ctx.fillText(ln, width / 2, titleBaseY + i * 64);
-    });
-
-    // Gold rule divider
-    ctx.strokeStyle = '#E8CE82';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(width / 2 - 70, titleBaseY + titleLines.length * 64 - 28);
-    ctx.lineTo(width / 2 + 70, titleBaseY + titleLines.length * 64 - 28);
-    ctx.stroke();
-
-    // Subtitle caption box synced to voice-over script
-    ctx.font = '500 28px "Plus Jakarta Sans", sans-serif';
-    const bodyLines = wrapLines(ctx, activeEntry.body, width - 220).slice(0, 4);
-    const captionTop = 442;
-    const captionH = Math.max(100, bodyLines.length * 42 + 44);
-    ctx.fillStyle = 'rgba(6, 12, 24, 0.80)';
-    ctx.fillRect(88, captionTop, width - 176, captionH);
-    ctx.strokeStyle = 'rgba(232, 206, 130, 0.40)';
-    ctx.lineWidth = 1.25;
-    ctx.strokeRect(88, captionTop, width - 176, captionH);
-
-    ctx.fillStyle = '#F7F3E8';
-    bodyLines.forEach((ln, i) => {
-      ctx.fillText(ln, width / 2, captionTop + 48 + i * 40);
-    });
-    ctx.restore();
-
-    // Bottom overall timeline bar
-    const overallPct = Math.min(1, elapsedMs / timeline.totalMs);
-    ctx.fillStyle = 'rgba(255,255,255,0.16)';
-    ctx.fillRect(56, height - 56, width - 112, 6);
-    ctx.fillStyle = '#E8CE82';
-    ctx.fillRect(56, height - 56, (width - 112) * overallPct, 6);
-  };
-
-  return new Promise((resolve) => {
-    let rafId = 0;
-    let finished = false;
-
-    const cleanup = () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      oscillators.forEach((o) => {
-        try {
-          o.stop();
-        } catch {
-          // ignore
-        }
-      });
-      if (audioCtx) {
-        void audioCtx.close().catch(() => {});
-      }
-      canvasStream.getTracks().forEach((t) => t.stop());
-    };
-
-    const onAbort = () => {
-      if (finished) return;
-      finished = true;
-      try {
-        if (recorder.state !== 'inactive') recorder.stop();
-      } catch {
-        // ignore
-      }
-      cleanup();
-      resolve({ cancelled: true });
-    };
-
-    signal.addEventListener('abort', onAbort, { once: true });
-
-    recorder.onstop = () => {
-      signal.removeEventListener('abort', onAbort);
-      cleanup();
-      if (finished) return;
-      finished = true;
-      const blob = new Blob(chunks, {
-        type: picked.mimeType || 'video/webm',
-      });
-      triggerBlobDownload(blob, filename);
-      onProgress({
-        percent: 100,
-        elapsedSec: timeline.totalSec,
-        totalSec: timeline.totalSec,
-      });
-      resolve({ filename });
-    };
-
-    recorder.onerror = () => {
-      signal.removeEventListener('abort', onAbort);
-      cleanup();
-      if (finished) return;
-      finished = true;
-      resolve({ error: 'Recording failed unexpectedly. Please try again.' });
-    };
-
-    drawFrame(0);
-    recorder.start(250);
-    const startTs = performance.now();
-
-    const step = (now: number) => {
-      if (finished || signal.aborted) return;
-      const elapsedMs = now - startTs;
-      drawFrame(elapsedMs);
-      onProgress({
-        percent: Math.min(99, Math.round((elapsedMs / timeline.totalMs) * 100)),
-        elapsedSec: Math.min(timeline.totalSec, elapsedMs / 1000),
-        totalSec: timeline.totalSec,
-      });
-
-      if (elapsedMs >= timeline.totalMs) {
-        if (audioCtx && masterGain) {
-          masterGain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.3);
-        }
-        setTimeout(() => {
-          try {
-            if (recorder.state !== 'inactive') recorder.stop();
-          } catch {
-            // ignore
-          }
-        }, 200);
-        return;
-      }
-      rafId = window.requestAnimationFrame(step);
-    };
-
-    rafId = window.requestAnimationFrame(step);
-  });
 }

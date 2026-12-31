@@ -1,0 +1,131 @@
+{
+  "en": {
+    "filename": "NEXATHON-Intro-English.mp4",
+    "totalSec": 81.03,
+    "sizeMb": 2.3,
+    "slides": [
+      {
+        "step": "01 / 06",
+        "startSec": 0,
+        "endSec": 13.87,
+        "durationSec": 13.87
+      },
+      {
+        "step": "02 / 06",
+        "startSec": 13.87,
+        "endSec": 25.41,
+        "durationSec": 11.54
+      },
+      {
+        "step": "03 / 06",
+        "startSec": 25.41,
+        "endSec": 43.21,
+        "durationSec": 17.8
+      },
+      {
+        "step": "04 / 06",
+        "startSec": 43.21,
+        "endSec": 54.83,
+        "durationSec": 11.62
+      },
+      {
+        "step": "05 / 06",
+        "startSec": 54.83,
+        "endSec": 66.56,
+        "durationSec": 11.73
+      },
+      {
+        "step": "06 / 06",
+        "startSec": 66.56,
+        "endSec": 80.96,
+        "durationSec": 14.4
+      }
+    ]
+  },
+  "hi": {
+    "filename": "NEXATHON-Intro-Hindi.mp4",
+    "totalSec": 82.91,
+    "sizeMb": 2.22,
+    "slides": [
+      {
+        "step": "01 / 06",
+        "startSec": 0,
+        "endSec": 13.49,
+        "durationSec": 13.49
+      },
+      {
+        "step": "02 / 06",
+        "startSec": 13.49,
+        "endSec": 23.65,
+        "durationSec": 10.16
+      },
+      {
+        "step": "03 / 06",
+        "startSec": 23.65,
+        "endSec": 41.36,
+        "durationSec": 17.71
+      },
+      {
+        "step": "04 / 06",
+        "startSec": 41.36,
+        "endSec": 52.87,
+        "durationSec": 11.51
+      },
+      {
+        "step": "05 / 06",
+        "startSec": 52.87,
+        "endSec": 68.69,
+        "durationSec": 15.82
+      },
+      {
+        "step": "06 / 06",
+        "startSec": 68.69,
+        "endSec": 82.84,
+        "durationSec": 14.15
+      }
+    ]
+  },
+  "hinglish": {
+    "filename": "NEXATHON-Intro-Hinglish.mp4",
+    "totalSec": 79.64,
+    "sizeMb": 2.39,
+    "slides": [
+      {
+        "step": "01 / 06",
+        "startSec": 0,
+        "endSec": 15.18,
+        "durationSec": 15.18
+      },
+      {
+        "step": "02 / 06",
+        "startSec": 15.18,
+        "endSec": 27.06,
+        "durationSec": 11.88
+      },
+      {
+        "step": "03 / 06",
+        "startSec": 27.06,
+        "endSec": 42.2,
+        "durationSec": 15.14
+      },
+      {
+        "step": "04 / 06",
+        "startSec": 42.2,
+        "endSec": 53.81,
+        "durationSec": 11.61
+      },
+      {
+        "step": "05 / 06",
+        "startSec": 53.81,
+        "endSec": 66.54,
+        "durationSec": 12.73
+      },
+      {
+        "step": "06 / 06",
+        "startSec": 66.54,
+        "endSec": 79.58,
+        "durationSec": 13.04
+      }
+    ]
+  }
+}

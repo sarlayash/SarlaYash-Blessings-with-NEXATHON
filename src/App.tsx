@@ -286,13 +286,21 @@ export default function App() {
   }, [session]);
 
   const handleWelcomeComplete = useCallback(() => {
+    let shouldAutoPlayIntro = false;
     try {
       window.sessionStorage.setItem('nexathon_curtain_seen', '1');
+      if (window.sessionStorage.getItem('nexathon_intro_auto_shown') !== '1') {
+        window.sessionStorage.setItem('nexathon_intro_auto_shown', '1');
+        shouldAutoPlayIntro = true;
+      }
     } catch {
       // Ignore storage access restrictions
     }
     setCurtainMode(null);
-  }, []);
+    if (shouldAutoPlayIntro && !initialVerifyId && !showAdminDashboard) {
+      setTutorialOpen(true);
+    }
+  }, [initialVerifyId, showAdminDashboard]);
 
   const handleReEnterStage = useCallback(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
